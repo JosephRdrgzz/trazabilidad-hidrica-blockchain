@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from agua import bloques, reporte
+from agua import bloques, reglas, reporte
 from agua.config import guardar_json
 from agua.nodo import Nodo
 from agua.red import Cliente
@@ -258,6 +258,74 @@ class PruebasSimulador(RedDePrueba):
         self.simulador().escenario("sabotaje")
         self.assertTrue(esperar(self.sin_pendientes))
         self.assertEqual(len(self.concesion()["alertas"]), 2)
+
+    def sabotajes_en_cadena(self, nombre="pinto"):
+        """Los SabotajeDetectado que constan en la cadena principal de un nodo."""
+        return [x for bloque in self.nodos[nombre].cadena.principal() for x in bloque["txs"]
+                if x["tipo"] == "SabotajeDetectado"]
+
+    def test_quitar_el_iman_no_borra_el_sabotaje_de_la_cadena(self):
+        """La trampa: poner el imán y quitarlo antes de la inspección."""
+        self.asignar_cuota()
+        sim = self.simulador()
+        # 1) Operación normal.
+        sim.abrir(40)
+        sim.tick()
+        self.assertTrue(esperar(lambda: self.sin_pendientes()
+                                and self.concesion()["saldo_l"] < 1_000_000))
+        self.assertEqual(reglas.nombre_estado(self.concesion()), "EXTRAYENDO")
+        self.assertEqual(self.sabotajes_en_cadena(), [])
+        # 2) Se coloca el imán y se espera a que quede minado en los tres nodos.
+        sim.sabotaje("magnetico")
+        self.assertTrue(sim.iman_cerca)
+        self.assertTrue(esperar(lambda: self.sin_pendientes() and all(
+            len(self.sabotajes_en_cadena(n)) == 1 for n in NODOS)))
+        self.assertEqual(reglas.nombre_estado(self.concesion()), "ALERTA_INTEGRIDAD")
+        altura = self.nodos["pinto"].cadena.altura()
+        # 3) Se quita el imán: el equipo físico queda libre y NO se envía nada.
+        sim.quitar_sabotaje("magnetico")
+        self.assertFalse(sim.iman_cerca or sim.carcasa_abierta)
+        self.assertTrue(all(not n.espera for n in self.nodos.values()))
+        self.assertEqual(self.nodos["pinto"].cadena.altura(), altura)
+        # 4) La operación sigue, pero la cadena no olvida.
+        sim.tick()
+        sim.cerrar()
+        self.assertTrue(esperar(lambda: self.sin_pendientes()
+                                and self.concesion()["valvula"] == 0))
+        for nombre in NODOS:
+            concesion = self.concesion(nombre)
+            self.assertEqual(reglas.nombre_estado(concesion), "ALERTA_INTEGRIDAD")
+            self.assertEqual(concesion["alertas"], ["Sabotaje detectado (magnetico)"])
+            self.assertEqual(len(self.sabotajes_en_cadena(nombre)), 1)
+        # El reporte de cumplimiento también lo conserva, y verifica.
+        informe = reporte.generar(self.nodos["joseph"].cadena, CONCESION, self.ll["nodo-joseph"])
+        self.assertEqual(reporte.verificar(informe, self.ctx, self.nodos["pinto"].cadena), [])
+        self.assertIn("SabotajeDetectado", [e["tx"]["tipo"] for e in informe["eventos"]])
+        # 5) Sólo Autoridad + Auditor limpian la alerta (Reactivar con dos firmas).
+        sola = tx(self.ctx, self.ll, self.reloj, "Reactivar", {"motivo": "inspección"}, "autoridad")
+        self.nodos["joseph"].recibir_tx(sola)
+        time.sleep(1.5)                       # sin cofirma es sólo una propuesta
+        self.assertEqual(reglas.nombre_estado(self.concesion()), "ALERTA_INTEGRIDAD")
+        ident = bloques.id_tx(sola)
+        self.assertTrue(esperar(lambda: ident in self.nodos["pinto"].propuestas))
+        aceptada, motivo = self.nodos["pinto"].cofirmar(ident[:12], self.ll["auditor"])
+        self.assertTrue(aceptada, motivo)
+        self.assertTrue(esperar(lambda: self.concesion()["alertas"] == []))
+        self.assertEqual(reglas.nombre_estado(self.concesion()), "EN_REGLA_CERRADA")
+        self.assertEqual(len(self.sabotajes_en_cadena()), 1)     # el historial sigue ahí
+        with self.assertRaises(ValueError):
+            sim.quitar_sabotaje("otra-cosa")
+
+    def test_escenario_iman_oculto(self):
+        self.asignar_cuota()
+        sim = self.simulador()
+        sim.escenario("iman-oculto")
+        self.assertTrue(esperar(self.sin_pendientes))
+        self.assertFalse(sim.iman_cerca)
+        self.assertEqual(reglas.nombre_estado(self.concesion()), "ALERTA_INTEGRIDAD")
+        self.assertEqual(len(self.sabotajes_en_cadena()), 1)
+        self.assertIn("ALERTA_INTEGRIDAD", self.salida[-1])
+        self.assertIn("caja sellada y sin imán", self.salida[-1])
 
     def test_mismas_lecturas_con_la_misma_semilla(self):
         self.asignar_cuota()

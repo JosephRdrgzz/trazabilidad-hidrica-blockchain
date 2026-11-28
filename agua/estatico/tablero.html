@@ -292,9 +292,9 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
         <div class="pista">Abrir o ajustar: empieza a correr agua, el caudalímetro reporta cada pocos segundos y el saldo baja. Cerrar: se detiene el flujo.</div></div>
 
       <div class="grupo peligro">Escenarios de sabotaje / anomalía</div>
-      <div class="accion"><button class="rojo" data-a="sabotaje" data-x="causa=carcasa">Sabotaje físico: abrir carcasa</button>
-        <button class="rojo" data-a="sabotaje" data-x="causa=magnetico">Imán en el medidor</button>
-        <div class="pista">Simula abrir la caja sellada o colocar un imán para alterar el caudalímetro. El sensor anti-sabotaje lo firma: ALERTA DE INTEGRIDAD.</div></div>
+      <div class="accion"><button class="rojo" id="b-carcasa" data-a="sabotaje" data-x="causa=carcasa">Sabotaje físico: abrir carcasa</button>
+        <button class="rojo" id="b-iman" data-a="sabotaje" data-x="causa=magnetico">Imán en el medidor</button>
+        <div class="pista">Simula abrir la caja sellada o colocar un imán para alterar el caudalímetro. El sensor anti-sabotaje lo firma: ALERTA DE INTEGRIDAD. El mismo botón sirve después para cerrar la carcasa o quitar el imán: eso no se firma y NO borra la alerta de la cadena (sólo CONAGUA + Auditor al reactivar).</div></div>
       <div class="accion"><button class="rojo" data-a="bypass">Bypass (flujo con válvula cerrada)</button>
         <div class="pista">Simula sacar agua por un desvío mientras la válvula marca CERRADA. El caudalímetro la mide: los dos sensores se contradicen.</div></div>
       <div class="accion"><button class="rojo" data-a="alterada" data-x="clase=monto">Manipular lectura (output alterado)</button>
@@ -383,6 +383,13 @@ const CODIGO = "__CODIGO__";
 const $ = id => document.getElementById(id);
 const COLOR = {EN_REGLA_CERRADA:"#5fe08a", EXTRAYENDO:"#39c6ff", CUOTA_AGOTADA:"#ffb547",
                ALERTA_INTEGRIDAD:"#ff5d6c", SUSPENDIDA:"#9b8cff"};
+function alternar(id, puesto, textoPoner, textoQuitar) {
+  // Botón de sabotaje reversible. Quitar sólo cambia el equipo físico.
+  const b = document.getElementById(id);
+  b.dataset.a = puesto ? "quitar" : "sabotaje";
+  b.textContent = puesto ? textoQuitar : textoPoner;
+  b.classList.toggle("rojo", !puesto);
+}
 const NOMBRE = {sensor_valvula:"válvula", sensor_caudal:"caudalímetro", sensor_sabotaje:"anti-sabotaje",
                 sensor_energia:"energía", autoridad:"CONAGUA", auditor:"Auditor", intruso:"desconocido"};
 // De dónde sale el «paquete» de cada emisor, y adónde llega (el nodo).
@@ -480,6 +487,9 @@ function dibujarPlanta(f, c, bypass) {
   $("v-caja").textContent = f.carcasa_abierta ? "CARCASA ABIERTA" : f.iman_cerca ? "CAMPO MAGNÉTICO" : "CAJA SELLADA";
   $("v-caja").style.fill = violada ? "#ff5d6c" : "#5fae80";
   $("iman").setAttribute("opacity", f.iman_cerca ? 1 : 0);
+  // los dos botones de sabotaje son reversibles: poner / quitar
+  alternar("b-carcasa", f.carcasa_abierta, "Sabotaje físico: abrir carcasa", "Cerrar carcasa");
+  alternar("b-iman", f.iman_cerca, "Imán en el medidor", "Quitar imán");
   // energía y latido
   $("rayo").setAttribute("fill", f.energia ? "var(--aviso)" : "#3a4658");
   $("ecg").style.animationPlayState = f.energia ? "running" : "paused";

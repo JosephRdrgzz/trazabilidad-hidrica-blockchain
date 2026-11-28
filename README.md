@@ -64,7 +64,7 @@ Cuatro niveles, del más simple al más completo. Hagan los tres primeros cada q
 sh scripts/pruebas.sh
 ```
 
-Debe terminar con `Ran 92 tests` y `OK` (cerca de un minuto). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
+Debe terminar con `Ran 94 tests` y `OK` (cerca de un minuto). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
 
 Qué cubren: criptografía y Merkle, keystore, reglas de la concesión, bifurcaciones, tres nodos reales (réplica, nodo que regresa, bloque alterado), simulador, Shamir, las 21 regresiones de la auditoría y las dos pantallas.
 
@@ -77,7 +77,7 @@ scripts\instalar.bat
 scripts\pruebas.bat
 ```
 
-Mismo resultado esperado: `Ran 92 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
+Mismo resultado esperado: `Ran 94 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
 
 Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat` y el manejo de sockets en Windows se escribieron en macOS y este es su primer uso real.
 
@@ -306,7 +306,7 @@ Las acciones críticas (`asignar-cuota`, `suspender`, `reactivar`) necesitan **d
 
 ### Simulador por teclado
 
-Modo manual: `abrir N`, `cerrar`, `sabotaje [carcasa|magnetico]`, `cortar`, `restaurar`, `fuga LITROS`, `estado`.
+Modo manual: `abrir N`, `cerrar`, `sabotaje [carcasa|magnetico]`, `quitar [carcasa|magnetico]` (cierra la carcasa o retira el imán; la alerta en la cadena sigue), `cortar`, `restaurar`, `fuga LITROS`, `estado`.
 
 Modo automático, reproducible con la misma semilla:
 
@@ -314,7 +314,7 @@ Modo automático, reproducible con la misma semilla:
 python -m agua simulador --nodo vazquez --escenario agotar-cuota --semilla 2026
 ```
 
-Escenarios: `normal`, `agotar-cuota`, `sabotaje`, `desconexion`, `tx-alterada`.
+Escenarios: `normal`, `agotar-cuota`, `sabotaje`, `iman-oculto` (pone el imán, espera a que se mine, lo quita: la alerta sigue), `desconexion`, `tx-alterada`.
 
 ### Shamir: repartir y recuperar la llave de la Autoridad
 
@@ -344,7 +344,7 @@ Sólo necesita `config/genesis.json`.
 
 ```
 agua/        código (15 módulos, comentados en español)
-pruebas/     92 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas, 10 del modo demo)
+pruebas/     94 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas, 10 del modo demo)
 config/      genesis.json, publicas/, red.ejemplo.json
 scripts/     instalar, arrancar_nodo, arrancar_panel, arrancar_simulador, demo_local, pruebas (.sh y .bat)
 llaves/      keystores cifrados            (no se sube)

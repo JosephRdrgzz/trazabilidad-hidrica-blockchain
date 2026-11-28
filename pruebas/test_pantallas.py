@@ -120,7 +120,7 @@ class PruebasPanel(RedDePrueba):
     def test_flujo_completo_con_botones(self):
         codigo, mandos = pedir(self.url + "/clasico")          # versión sin JavaScript
         self.assertEqual(codigo, 200)
-        for texto in ("Abrir válvula", "Proponer cuota", "Cortar energía", "Nonce repetido",
+        for texto in ("Abrir válvula", "Proponer cuota", "Cortar energía", "Quitar imán", "Nonce repetido",
                       "Firma inválida", "iframe"):
             self.assertIn(texto, mandos)
         # Autoridad propone; sin cofirma no hay concesión.
@@ -243,6 +243,19 @@ class PruebasPanel(RedDePrueba):
         self.assertIn("sensor_sabotaje", quienes)
         self.assertTrue(all(e["aceptada"] for e in datos["eventos"]))
         self.assertEqual([e["n"] for e in datos["eventos"]], sorted(e["n"] for e in datos["eventos"]))
+        # Los botones de sabotaje son reversibles, cada uno por separado; quitar
+        # no firma nada (no aparece un evento nuevo).
+        self.assertIn("alternar(\"b-iman\"", pagina)
+        cuantos = len(datos["eventos"])
+        ajax("quitar", causa="magnetico")
+        datos = json.loads(pedir(self.url + "/api")[1])
+        self.assertFalse(datos["fisico"]["iman_cerca"])
+        self.assertTrue(datos["fisico"]["carcasa_abierta"])
+        self.assertEqual(len(datos["eventos"]), cuantos)
+        ajax("sabotaje", causa="magnetico")
+        ajax("quitar", causa="carcasa")
+        fisico = json.loads(pedir(self.url + "/api")[1])["fisico"]
+        self.assertTrue(fisico["iman_cerca"] and not fisico["carcasa_abierta"])
         # Una rechazada queda marcada con su motivo; reparar sólo arregla lo físico.
         ajax("alterada", clase="emisor")
         ajax("reparar")
@@ -254,6 +267,6 @@ class PruebasPanel(RedDePrueba):
         self.assertFalse(datos["fisico"]["carcasa_abierta"] or datos["fisico"]["iman_cerca"])
         self.assertFalse(datos["fisico"]["energia"])
         self.assertEqual(datos["fisico"]["lpm"], 0)
-        self.assertTrue(esperar(lambda: len(self.concesion()["alertas"]) == 2))     # la cadena no olvida
+        self.assertTrue(esperar(lambda: len(self.concesion()["alertas"]) == 3))     # la cadena no olvida
         sin_codigo, _ = pedir(self.url + "/accion", {"accion": "restaurar", "desde": "tablero"})
         self.assertEqual(sin_codigo, 403)

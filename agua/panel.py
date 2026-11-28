@@ -173,8 +173,8 @@ class Panel:
                 sim.reiniciar_fisico()
             self.latido_reportado = None
             self.anotar("REINICIO: " + str(respuesta.get("motivo")))
-        elif accion in ("abrir", "cerrar", "caudal", "bypass", "sabotaje", "cortar", "restaurar",
-                      "reparar", "escenario", "alterada"):
+        elif accion in ("abrir", "cerrar", "caudal", "bypass", "sabotaje", "quitar", "cortar",
+                      "restaurar", "reparar", "escenario", "alterada"):
             if sim is None:
                 raise ValueError("Esta computadora no tiene las llaves de los sensores")
             if self.escenario_en_curso:
@@ -189,6 +189,8 @@ class Panel:
                 sim.bypass()
             elif accion == "sabotaje":
                 sim.sabotaje(campos.get("causa", "carcasa"))
+            elif accion == "quitar":
+                sim.quitar_sabotaje(campos.get("causa", "carcasa"))
             elif accion == "cortar":
                 sim.cortar_energia()
             elif accion == "restaurar":
@@ -349,6 +351,9 @@ class Panel:
                 + self._boton("sabotaje", "Sabotaje: abrir carcasa", ocultos={"causa": "carcasa"},
                               rojo=True)
                 + self._boton("sabotaje", "Sabotaje: imán", ocultos={"causa": "magnetico"}, rojo=True)
+                + "<br>" + self._boton("quitar", "Cerrar carcasa", ocultos={"causa": "carcasa"})
+                + self._boton("quitar", "Quitar imán", ocultos={"causa": "magnetico"})
+                + "<span class='nota'>(sólo lo físico: la alerta en la cadena sigue)</span>"
                 + "<br>" + self._boton("cortar", "Cortar energía", rojo=True)
                 + self._boton("restaurar", "Restaurar energía")
                 + "<h2>Escenarios automáticos (misma semilla, mismas lecturas)</h2>"

@@ -26,7 +26,7 @@ from . import bloques, cripto
 
 SENSORES = ("sensor_valvula", "sensor_caudal", "sensor_sabotaje", "sensor_energia")
 TICKS_ENTRE_HEARTBEATS = 4
-ESCENARIOS = ("normal", "agotar-cuota", "sabotaje", "desconexion", "tx-alterada")
+ESCENARIOS = ("normal", "agotar-cuota", "sabotaje", "iman-oculto", "desconexion", "tx-alterada")
 
 
 class Simulador:
@@ -109,6 +109,23 @@ class Simulador:
         elif causa == "magnetico":
             self.iman_cerca = True
         return self.reportar("sensor_sabotaje", "SabotajeDetectado", {"causa": causa})
+
+    def quitar_sabotaje(self, causa="carcasa"):
+        """Deshace el sabotaje FÍSICO: cierra la carcasa o retira el imán.
+
+        No se firma ni se envía nada: quien quita el imán antes de una
+        inspección no lo anuncia. Por eso la cadena no cambia: el
+        `SabotajeDetectado` ya minado sigue ahí y la concesión sigue en
+        ALERTA_INTEGRIDAD hasta que la Autoridad y el Auditor la reactiven.
+        """
+        if causa == "carcasa":
+            self.carcasa_abierta = False
+            self.avisar("  Carcasa cerrada (sólo el equipo físico; la cadena no cambia).")
+        elif causa == "magnetico":
+            self.iman_cerca = False
+            self.avisar("  Imán retirado (sólo el equipo físico; la cadena no cambia).")
+        else:
+            raise ValueError("La causa es «carcasa» o «magnetico»")
 
     def reparar(self):
         """Vuelve a sellar la carcasa y retira el imán (sólo el equipo físico).
@@ -201,7 +218,9 @@ class Simulador:
 
     def mostrar_estado(self):
         datos = self.estado_concesion()
-        fisico = (f"válvula {self.apertura} %, energía {'sí' if self.energia else 'NO'}, "
+        caja = ("carcasa ABIERTA" if self.carcasa_abierta else
+                "IMÁN junto al medidor" if self.iman_cerca else "caja sellada y sin imán")
+        fisico = (f"válvula {self.apertura} %, energía {'sí' if self.energia else 'NO'}, {caja}, "
                   f"extraído según el caudalímetro {self.acumulado_l / 1000:.1f} m³")
         if datos is None:
             self.avisar(f"  Físico: {fisico}\n  En la cadena: la concesión aún no tiene cuota asignada")
@@ -261,6 +280,24 @@ class Simulador:
                 self.avisar("  Alguien abre la carcasa sellada:")
                 self.sabotaje("carcasa")
                 self.cerrar()
+            elif nombre == "iman-oculto":
+                # La trampa: poner el imán, y quitarlo antes de la inspección.
+                self.abrir(40)
+                self.avanzar(2)
+                self.avisar("  La empresa acerca un imán al medidor:")
+                self.sabotaje("magnetico")
+                self.avisar("  Se espera a que el sabotaje quede minado en un bloque...")
+                for _ in range(30):
+                    self.avanzar(1)
+                    datos = self.estado_concesion()
+                    if datos and datos["alertas"]:
+                        break
+                self.avisar("  Antes de la inspección, la empresa retira el imán:")
+                self.quitar_sabotaje("magnetico")
+                self.avanzar(1)
+                self.cerrar()
+                self.avisar("  El equipo quedó limpio, pero la cadena no olvida "
+                            "(sólo Autoridad + Auditor pueden reactivar):")
             elif nombre == "desconexion":
                 self.abrir(40)
                 self.avanzar(2)
@@ -304,11 +341,12 @@ AYUDA = """Comandos del simulador:
   abrir N            abre la válvula al N % (1 a 100)
   cerrar             cierra la válvula
   sabotaje [carcasa|magnetico]
+  quitar [carcasa|magnetico]   cierra la carcasa o retira el imán (la alerta en la cadena sigue)
   cortar             corta la energía (deja de haber heartbeat)
   restaurar          restaura la energía
   fuga LITROS        caudal con la válvula cerrada (inconsistencia)
   estado             estado físico y estado en la cadena
-  escenario NOMBRE   normal | agotar-cuota | sabotaje | desconexion | tx-alterada
+  escenario NOMBRE   normal | agotar-cuota | sabotaje | iman-oculto | desconexion | tx-alterada
   ayuda, salir"""
 
 
@@ -332,6 +370,8 @@ def consola(simulador):
                 simulador.cerrar()
             elif orden == "sabotaje":
                 simulador.sabotaje(argumentos[0] if argumentos else "carcasa")
+            elif orden == "quitar":
+                simulador.quitar_sabotaje(argumentos[0] if argumentos else "carcasa")
             elif orden == "cortar":
                 simulador.cortar_energia()
             elif orden == "restaurar":
