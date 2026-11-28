@@ -84,6 +84,8 @@ def crear_contexto(genesis):
         "intervalo_heartbeat": intervalo,
         "max_tx_bloque": maximo,
         "vigencia_tx": vigencia,
+        # Sólo las redes de demostración permiten «reiniciar la cadena».
+        "modo_demo": genesis.get("modo_demo") is True,
     }
 
 

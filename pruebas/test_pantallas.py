@@ -215,7 +215,7 @@ class PruebasPanel(RedDePrueba):
     def test_tablero_visual_y_sus_datos(self):
         codigo, pagina = pedir(self.url + "/")
         self.assertEqual(codigo, 200)
-        for texto in ("<svg id=\"planta\"", "CAUDALÍMETRO", "CAJA SELLADA", "Acercar un imán",
+        for texto in ("<svg id=\"planta\"", "CAUDALÍMETRO", "CAJA SELLADA", "Imán en el medidor",
                       self.tablero.codigo):
             self.assertIn(texto, pagina)
         self.assertNotIn("__CODIGO__", pagina)

@@ -11,7 +11,7 @@ NODOS = ("joseph", "vazquez", "pinto")
 SENSORES = ("sensor_valvula", "sensor_caudal", "sensor_sabotaje", "sensor_energia")
 
 
-def crear_mundo(bits=8, intervalo_heartbeat=30):
+def crear_mundo(bits=8, intervalo_heartbeat=30, demo=False):
     """Devuelve (contexto, llaves) con 3 nodos, autoridad, auditor y 4 sensores."""
     llaves = {}
     fichas = []
@@ -29,6 +29,8 @@ def crear_mundo(bits=8, intervalo_heartbeat=30):
     genesis = {"red": "agua-pruebas", "creado": int(time.time()) - 10, "bits_dificultad": bits,
                "intervalo_heartbeat": intervalo_heartbeat, "max_tx_bloque": 50, "vigencia_tx": 3600,
                "autorizados": fichas}
+    if demo:
+        genesis["modo_demo"] = True
     return crear_contexto(genesis), llaves
 
 

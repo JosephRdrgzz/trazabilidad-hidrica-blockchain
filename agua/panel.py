@@ -47,6 +47,8 @@ button:hover{background:#222b3a} button.rojo{background:#2a1418;border-color:#6b
 input{background:#0a0e14;color:#e7ebf2;border:1px solid #2b3545;border-radius:8px;padding:5px 7px}
 iframe{width:100%;height:560px;border:0}"""
 
+TITULO_EJEMPLO = Path(__file__).parent / "estatico" / "titulo_concesion_ejemplo.pdf"
+
 ALTERADAS = {
     "firma": "Firma inválida",
     "monto": "Monto modificado después de firmar",
@@ -72,6 +74,11 @@ class Panel:
         self.ultimo_nonce = 0
         self.escenario_en_curso = None
         self.url_explorador = ""                 # lo fija quien arranca el panel
+        self.latido_reportado = None             # último silencio que el Auditor ya reportó
+        self.margen_vigilancia = contexto["intervalo_heartbeat"] + 10    # segundos sin latido
+        self.detenido = False
+        if sk_auditor is not None:
+            threading.Thread(target=self._vigilar, daemon=True).start()
         if simulador is not None:
             simulador.avisar = self.anotar
             simulador.al_enviar = self.registrar_evento
@@ -113,6 +120,29 @@ class Panel:
         return bloques.crear_tx(self.contexto, tipo, self.concesion, datos, sk,
                                 nonce=self.ultimo_nonce)
 
+    # ------------------------------------------------------------ vigilancia del Auditor
+
+    def _vigilar(self):
+        """El Auditor reporta solo la falta de heartbeat (igual que «vigilar» en la consola).
+
+        Un sensor sin energía no puede avisar que se apagó; por eso lo reporta
+        el Auditor, y la cadena comprueba que el latido de verdad falta.
+        """
+        while not self.detenido:
+            time.sleep(min(3, self.margen_vigilancia / 2))
+            margen = self.margen_vigilancia
+            try:
+                c = self.estado().get("concesiones", {}).get(self.concesion)
+                if (c and not c["desconexion_reportada"]
+                        and c["ultimo_heartbeat"] != self.latido_reportado
+                        and time.time() - c["ultimo_heartbeat"] > margen):
+                    self.latido_reportado = c["ultimo_heartbeat"]
+                    tx = self._firmar_como(self.sk_auditor, "DesconexionSospechosa",
+                                           {"ultimo_heartbeat": c["ultimo_heartbeat"]})
+                    self.entregar(tx, "Auditor reporta DesconexionSospechosa", "auditor")
+            except (ConnectionError, KeyError, ValueError):
+                pass
+
     # ------------------------------------------------------------ acciones
 
     def ejecutar(self, accion, campos):
@@ -135,7 +165,15 @@ class Panel:
 
     def _ejecutar(self, accion, campos):
         sim = self.simulador
-        if accion in ("abrir", "cerrar", "caudal", "sabotaje", "cortar", "restaurar",
+        if accion == "reiniciar":
+            respuesta = self.pedir({"tipo": "reiniciar"})
+            if not respuesta.get("aceptada"):
+                raise ValueError(respuesta.get("motivo", "el nodo no aceptó el reinicio"))
+            if sim is not None:
+                sim.reiniciar_fisico()
+            self.latido_reportado = None
+            self.anotar("REINICIO: " + str(respuesta.get("motivo")))
+        elif accion in ("abrir", "cerrar", "caudal", "bypass", "sabotaje", "cortar", "restaurar",
                       "reparar", "escenario", "alterada"):
             if sim is None:
                 raise ValueError("Esta computadora no tiene las llaves de los sensores")
@@ -147,6 +185,8 @@ class Panel:
                 sim.cerrar()
             elif accion == "caudal":
                 sim.fuga(self._entero(campos, "litros", 1, 10 ** 9))
+            elif accion == "bypass":
+                sim.bypass()
             elif accion == "sabotaje":
                 sim.sabotaje(campos.get("causa", "carcasa"))
             elif accion == "cortar":
@@ -159,9 +199,19 @@ class Panel:
                 self._lanzar_escenario(campos.get("nombre", ""))
             else:
                 self._alterada(campos.get("clase", ""))
-        elif accion in ("cuota", "suspender", "reactivar"):
+        elif accion in ("cuota", "suspender", "reactivar", "anclar"):
             if self.sk_autoridad is None:
                 raise ValueError("Esta computadora no tiene la llave de la Autoridad")
+            if accion == "anclar":
+                # El PDF no sale de esta computadora: a la cadena sólo va su SHA-256.
+                ruta = Path(campos.get("ruta", "").strip() or TITULO_EJEMPLO)
+                if not ruta.is_file() or ruta.stat().st_size > 20 * 1024 * 1024:
+                    raise ValueError(f"No se encontró el archivo «{ruta}» (o pesa más de 20 MB)")
+                datos = {"nombre": ruta.name[:120], "sha256": cripto.sha256_hex(ruta.read_bytes())}
+                tx = self._firmar_como(self.sk_autoridad, "AnclarDocumento", datos)
+                self.entregar(tx, f"CONAGUA sella {datos['nombre']} ({datos['sha256'][:12]}…)",
+                              "autoridad")
+                return
             if accion == "cuota":
                 datos = {"cuota_m3": self._entero(campos, "m3", 1, 10 ** 9),
                          "periodo": time.strftime("%Y-%m")}
@@ -257,6 +307,10 @@ class Panel:
             "fisico": fisico,
             "cadena": cadena,
             "eventos": list(self.eventos),
+            "demo": bool(cadena and cadena.get("modo_demo")),
+            "bypass": bool(sim is not None and time.time() < sim.bypass_hasta),
+            "titulo_ejemplo": str(TITULO_EJEMPLO),
+            "intervalo_heartbeat": self.contexto["intervalo_heartbeat"],
             "explorador": self.url_explorador,
         }
 

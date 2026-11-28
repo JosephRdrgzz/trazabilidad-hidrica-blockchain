@@ -39,6 +39,10 @@ class Conexion:
 
     def __init__(self, sock, saliente):
         self.sock = sock
+        try:
+            self.remoto = sock.getpeername()[0]     # dirección IP del otro extremo
+        except (OSError, IndexError):
+            self.remoto = ""
         self.saliente = saliente          # True si YO inicié la conexión
         self.nombre = None                # se fija cuando el saludo es válido
         self.cliente = False

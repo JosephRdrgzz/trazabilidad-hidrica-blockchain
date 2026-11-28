@@ -94,6 +94,19 @@ input[type=text]{width:170px}
 input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
 .nota{font-size:11.5px;color:var(--tenue);line-height:1.45}
 .oculto{display:none!important}
+.actor{display:flex;gap:10px;align-items:flex-start;margin-bottom:12px}
+.actor .sello{flex:0 0 38px;height:38px;border-radius:11px;display:grid;place-items:center;font-weight:800;color:#06080b}
+.actor h2{margin:0;font-size:15px}
+.actor .papel{font-size:11.5px;color:var(--tenue);line-height:1.4;margin-top:2px}
+.grupo{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;letter-spacing:.13em;
+  text-transform:uppercase;color:var(--tenue);margin:14px 0 8px;padding-top:10px;border-top:1px solid var(--linea)}
+.grupo.peligro{color:#ff8f9a}
+.accion{margin-bottom:9px}
+.accion button{margin-bottom:3px}
+.pista{font-size:11.5px;color:var(--tenue);line-height:1.4}
+#demo{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;border-style:dashed;border-color:#4a3d1c}
+#demo .accion{flex:1;min-width:230px;margin:0}
+footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;line-height:1.5}
 .propuesta{border:1px dashed #5a4a1e;background:rgba(255,181,71,.07);border-radius:12px;padding:9px 11px;
   margin-bottom:8px;font-size:12.5px}
 /* ---- cadena ---- */
@@ -120,7 +133,7 @@ input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
   <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 2.5C8 8 5.5 11.4 5.5 15a6.5 6.5 0 0013 0c0-3.6-2.5-7-6.5-12.5z" fill="#04121b"/></svg></div>
   <div>
     <h1>Trazabilidad hídrica · concesión <span id="t-concesion">…</span></h1>
-    <div class="sub mono">cada lectura es una transacción firmada · <a id="t-explorador" href="#" target="_blank" style="color:var(--agua)">abrir explorador de bloques</a> · <a href="/clasico" style="color:var(--tenue)">panel sin JavaScript</a></div>
+    <div class="sub mono">escenario académico simulado · cada lectura es una transacción firmada · <a id="t-explorador" href="#" target="_blank" style="color:var(--agua)">abrir explorador de bloques</a> · <a href="/clasico" style="color:var(--tenue)">panel sin JavaScript</a></div>
   </div>
   <div class="chips mono">
     <span class="chip"><span class="punto" id="t-vivo"></span>nodo <b id="t-nodo">…</b></span>
@@ -137,7 +150,7 @@ input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
       <defs>
         <linearGradient id="g-suelo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a1611"/><stop offset="1" stop-color="#0c0a08"/></linearGradient>
         <linearGradient id="g-agua" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#39c6ff"/><stop offset="1" stop-color="#1257b8"/></linearGradient>
-        <clipPath id="c-tanque"><rect x="842" y="118" width="86" height="142" rx="8"/></clipPath>
+        <clipPath id="c-tanque"><rect x="842" y="100" width="92" height="160" rx="9"/></clipPath>
       </defs>
       <!-- suelo y acuífero -->
       <rect x="0" y="268" width="960" height="132" fill="url(#g-suelo)"/>
@@ -154,6 +167,10 @@ input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
       <rect id="agua-salida" x="400" y="172" width="434" height="16" class="agua suave" opacity="0"/>
       <path id="flujo-a" class="flujo" d="M140 180 H338" opacity=".0"/>
       <path id="flujo-b" class="flujo" d="M402 180 H832" opacity="0"/>
+      <!-- desvío clandestino (bypass): sólo se enciende al simularlo -->
+      <path id="bypass-tubo" d="M312 191 V226 H432 V191" fill="none" stroke="#2a3445" stroke-width="9" stroke-dasharray="3 5" class="suave"/>
+      <path id="bypass-flujo" class="flujo" d="M312 193 V226 H432 V193" style="stroke:#ff5d6c;stroke-width:5" opacity="0"/>
+      <text id="bypass-texto" x="372" y="262" text-anchor="middle" class="alarma" style="font-size:10px;fill:#ff5d6c;display:none">BYPASS: agua con la válvula cerrada</text>
       <!-- 1. válvula -->
       <g id="g-valvula">
         <rect x="340" y="158" width="60" height="44" rx="7" fill="#1a2231" stroke="#3a4a61" stroke-width="1.5"/>
@@ -166,8 +183,8 @@ input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
           <line x1="370" y1="82" x2="370" y2="126" stroke="var(--aviso)" stroke-width="3"/>
           <circle cx="370" cy="104" r="4.5" fill="var(--aviso)"/>
         </g>
-        <text x="370" y="226" text-anchor="middle" class="etq">VÁLVULA</text>
-        <text id="v-apertura" x="370" y="244" text-anchor="middle" class="val">CERRADA</text>
+        <text x="262" y="150" text-anchor="middle" class="etq">VÁLVULA</text>
+        <text id="v-apertura" x="262" y="136" text-anchor="middle" class="val" style="font-size:14px">CERRADA</text>
       </g>
       <g class="sensor" id="s-sensor_valvula"><rect x="302" y="38" width="136" height="26" rx="8"/>
         <circle class="ledS" cx="316" cy="51" r="4" fill="var(--bien)"/><text x="326" y="55">1 · sensor de válvula</text></g>
@@ -204,23 +221,27 @@ input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
         <circle class="ledS" cx="654" cy="105" r="4" fill="var(--bien)"/><text x="664" y="109">3 · anti-sabotaje</text></g>
       <path class="cable" d="M640 105 H630"/>
       <!-- 4. energía y heartbeat -->
-      <g id="g-energia">
+      <g id="g-energia" transform="translate(-36,0)">
         <rect x="694" y="288" width="150" height="66" rx="10" fill="#101622" stroke="#2c384b"/>
         <path id="rayo" d="M716 300 l-10 20 h9 l-5 18 l16 -24 h-10 l6 -14 z" fill="var(--aviso)" class="suave"/>
         <polyline id="ecg" class="ecg" points="738,326 752,326 758,312 766,340 774,318 780,326 800,326 806,314 812,336 818,326 834,326"/>
         <text id="v-latido" x="769" y="348" text-anchor="middle" style="font-size:9.5px;fill:#8fd6a8">latido hace 0 s</text>
       </g>
-      <g class="sensor" id="s-sensor_energia"><rect x="694" y="254" width="150" height="26" rx="8"/>
+      <g class="sensor" id="s-sensor_energia" transform="translate(-36,0)"><rect x="694" y="254" width="150" height="26" rx="8"/>
         <circle class="ledS" cx="708" cy="267" r="4" fill="var(--bien)"/><text x="718" y="271">4 · energía / heartbeat</text></g>
-      <path class="cable vivo" id="cable-e1" d="M694 320 H470 V64 H438"/>
-      <path class="cable vivo" id="cable-e2" d="M769 254 V118"/>
-      <!-- planta de la empresa: lo extraído -->
-      <rect x="842" y="118" width="86" height="142" rx="8" fill="#0a0e14" stroke="#2c384b" stroke-width="2"/>
-      <g clip-path="url(#c-tanque)"><rect id="nivel" x="842" y="260" width="86" height="0" fill="url(#g-agua)" class="suave"/></g>
+      <path class="cable vivo" id="cable-e1" d="M658 320 H470 V64 H438"/>
+      <path class="cable vivo" id="cable-e2" d="M733 254 V118"/>
+      <!-- tanque de Coca-Cola: lo extraído contra la cuota (dato de la cadena) -->
+      <rect id="tanque" x="842" y="100" width="92" height="160" rx="9" fill="#0a0e14" stroke="#2c384b" stroke-width="2.5" class="suave"/>
+      <g clip-path="url(#c-tanque)"><rect id="nivel" x="842" y="260" width="92" height="0" fill="url(#g-agua)" class="suave"/></g>
+      <g stroke="#3a4658" stroke-width="1"><line x1="842" y1="220" x2="852" y2="220"/><line x1="842" y1="180" x2="852" y2="180"/><line x1="842" y1="140" x2="852" y2="140"/></g>
+      <line x1="838" y1="100" x2="938" y2="100" stroke="var(--mal)" stroke-width="2" stroke-dasharray="5 4"/>
+      <text x="888" y="94" text-anchor="middle" style="font-size:8.5px;fill:#ff8f9a">— tope: cuota —</text>
       <rect x="834" y="169" width="10" height="22" class="tubo"/>
-      <text x="885" y="282" text-anchor="middle" class="etq">EMPRESA</text>
-      <text id="v-extraido" x="885" y="298" text-anchor="middle" class="val">0 %</text>
-      <text x="885" y="312" text-anchor="middle" style="font-size:9px;fill:var(--tenue)">de la cuota usada</text>
+      <text id="v-extraido" x="888" y="188" text-anchor="middle" style="font-size:17px;fill:#fff;font-weight:700">0 %</text>
+      <text x="888" y="278" text-anchor="middle" class="etq">TANQUE COCA-COLA</text>
+      <text id="v-tanque-a" x="888" y="294" text-anchor="middle" class="val" style="font-size:11.5px">0 m³ extraídos</text>
+      <text id="v-tanque-b" x="888" y="309" text-anchor="middle" style="font-size:10px;fill:var(--tenue)">quedan 0 m³</text>
       <!-- nodo: adonde viajan las transacciones -->
       <g id="g-nodo">
         <rect x="822" y="20" width="118" height="54" rx="12" fill="#0f1a12" stroke="#2f6a45" stroke-width="2" id="caja-nodo" class="suave"/>
@@ -228,7 +249,7 @@ input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
         <text id="v-nodo" x="881" y="61" text-anchor="middle" class="val">…</text>
       </g>
       <!-- de dónde salen las transacciones que no son de sensores -->
-      <g class="sensor" id="s-autoridad"><rect x="20" y="20" width="104" height="26" rx="8"/><circle class="ledS" cx="34" cy="33" r="4" fill="var(--violeta)"/><text x="44" y="37">AUTORIDAD</text></g>
+      <g class="sensor" id="s-autoridad"><rect x="20" y="20" width="104" height="26" rx="8"/><circle class="ledS" cx="34" cy="33" r="4" fill="var(--violeta)"/><text x="44" y="37">CONAGUA</text></g>
       <g class="sensor" id="s-auditor"><rect x="134" y="20" width="92" height="26" rx="8"/><circle class="ledS" cx="148" cy="33" r="4" fill="var(--agua)"/><text x="158" y="37">AUDITOR</text></g>
       <g class="sensor" id="s-intruso"><rect x="236" y="20" width="60" height="26" rx="8" style="stroke:#6b2b33"/><circle class="ledS" cx="250" cy="33" r="4" fill="var(--mal)"/><text x="260" y="37">???</text></g>
       <text id="v-sinluz" x="480" y="300" text-anchor="middle" class="alarma" style="font-size:15px;fill:var(--mal);display:none">SIN ENERGÍA · los sensores no pueden reportar</text>
@@ -257,48 +278,84 @@ input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
 </div>
 
 <div class="rejilla fila2">
-  <div class="panel" id="m-sensores">
-    <h2>Sensores de la Empresa</h2>
-    <div><input type="range" id="f-apertura" min="1" max="100" value="60"> <span class="mono" id="f-apertura-v">60 %</span></div>
-    <button class="agua" data-a="abrir" data-c="apertura">Abrir válvula</button>
-    <button data-a="cerrar">Cerrar válvula</button><br>
-    <input type="number" id="f-litros" value="5000" min="1"><button data-a="caudal" data-c="litros">Registrar caudal manual (L)</button>
-    <div class="nota" style="margin-bottom:8px">Con la válvula cerrada, los dos sensores se contradicen: alerta.</div>
-    <button class="rojo" data-a="sabotaje" data-x="causa=carcasa">Abrir la carcasa</button>
-    <button class="rojo" data-a="sabotaje" data-x="causa=magnetico">Acercar un imán</button>
-    <button data-a="reparar">Reparar equipo</button><br>
-    <button class="rojo" data-a="cortar">Cortar energía</button>
-    <button data-a="restaurar">Restaurar energía</button>
-    <h2 style="margin-top:12px">Escenarios automáticos</h2>
-    <button data-a="escenario" data-x="nombre=normal">normal</button>
-    <button data-a="escenario" data-x="nombre=agotar-cuota">agotar cuota</button>
-    <button data-a="escenario" data-x="nombre=sabotaje">sabotaje</button>
-    <button data-a="escenario" data-x="nombre=desconexion">desconexión</button>
-    <div class="nota" id="t-escenario"></div>
-  </div>
   <div class="panel">
-    <div id="m-autoridad">
-      <h2>Autoridad</h2>
-      <input type="number" id="f-m3" value="1000" min="1"><button class="agua" data-a="cuota" data-c="m3">Proponer cuota (m³)</button><br>
-      <input type="text" id="f-motivo" placeholder="motivo"><button class="rojo" data-a="suspender" data-c="motivo">Suspender</button><button data-a="reactivar" data-c="motivo">Reactivar</button>
-      <div class="nota">Son propuestas: no valen hasta que el Auditor cofirma.</div>
+    <div class="actor"><div class="sello" style="background:var(--agua)">CC</div><div>
+      <h2>Coca-Cola <span style="font-weight:400;color:var(--tenue)">· Empresa Concesionaria</span></h2>
+      <div class="papel">Opera la válvula, extrae agua dentro de su cuota y envía lecturas de sensores.</div></div></div>
+    <div id="m-sensores">
+      <div class="grupo" style="margin-top:0;border:0;padding:0">Operación normal</div>
+      <div class="accion"><input type="range" id="f-apertura" min="1" max="100" value="60"> <span class="mono" id="f-apertura-v">60 %</span>
+        <div class="pista">Elige cuánto abrir. A más apertura, más caudal y el tanque se llena más rápido.</div></div>
+      <div class="accion"><button class="agua" data-a="abrir" data-c="apertura" title="El sensor de válvula firma ValvulaAbierta con el porcentaje elegido">Abrir válvula</button>
+        <button data-a="abrir" data-c="apertura" title="Vuelve a firmar ValvulaAbierta con el nuevo porcentaje">Ajustar flujo</button>
+        <button data-a="cerrar" title="El sensor de válvula firma ValvulaCerrada">Cerrar válvula</button>
+        <div class="pista">Abrir o ajustar: empieza a correr agua, el caudalímetro reporta cada pocos segundos y el saldo baja. Cerrar: se detiene el flujo.</div></div>
+
+      <div class="grupo peligro">Escenarios de sabotaje / anomalía</div>
+      <div class="accion"><button class="rojo" data-a="sabotaje" data-x="causa=carcasa">Sabotaje físico: abrir carcasa</button>
+        <button class="rojo" data-a="sabotaje" data-x="causa=magnetico">Imán en el medidor</button>
+        <div class="pista">Simula abrir la caja sellada o colocar un imán para alterar el caudalímetro. El sensor anti-sabotaje lo firma: ALERTA DE INTEGRIDAD.</div></div>
+      <div class="accion"><button class="rojo" data-a="bypass">Bypass (flujo con válvula cerrada)</button>
+        <div class="pista">Simula sacar agua por un desvío mientras la válvula marca CERRADA. El caudalímetro la mide: los dos sensores se contradicen.</div></div>
+      <div class="accion"><button class="rojo" data-a="alterada" data-x="clase=monto">Manipular lectura (output alterado)</button>
+        <div class="pista">Simula cambiar una lectura ya firmada (100 000 L → 1 L) antes de enviarla. La firma deja de coincidir: el nodo la rechaza.</div></div>
+      <div class="accion"><button class="rojo" data-a="cortar">Corte de energía / desconexión</button>
+        <button data-a="restaurar">Restaurar energía</button>
+        <div class="pista">Simula apagar los sensores para operar sin reportar. Tras <span id="t-intervalo">40</span> s sin heartbeat, el Auditor reporta la desconexión.</div></div>
+      <div class="accion"><button class="rojo" data-a="escenario" data-x="nombre=agotar-cuota">Dejar válvula abierta (exceso de cuota)</button>
+        <div class="pista">Abre al 100 % y no cierra: agota el saldo, sigue extrayendo sin permiso y luego intenta reabrir. Cada exceso queda como infracción.</div></div>
+      <div class="nota" id="t-escenario" style="color:var(--aviso)"></div>
+      <div id="t-rechazo" class="alerta mono" style="min-height:34px"></div>
     </div>
-    <div class="nota oculto" id="n-autoridad">Esta computadora no tiene la llave de la Autoridad.</div>
-    <h2 style="margin-top:14px">Auditor · propuestas pendientes</h2>
-    <div id="t-propuestas"><span class="nota">Ninguna.</span></div>
-    <div class="nota oculto" id="n-auditor">Esta computadora no tiene la llave del Auditor: sólo puede verlas.</div>
+    <div class="nota oculto" id="n-sensores">Esta computadora no tiene las llaves de los sensores: estos mandos están en la computadora de la Empresa.</div>
   </div>
-  <div class="panel" id="m-alteradas">
-    <h2>Enviar una transacción alterada</h2>
-    <div class="nota" style="margin-bottom:8px">Cuatro trampas. El nodo debe rechazar cada una y decir por qué.</div>
-    <button class="rojo" data-a="alterada" data-x="clase=firma">Firma inválida</button>
-    <button class="rojo" data-a="alterada" data-x="clase=monto">Monto modificado tras firmar</button><br>
-    <button class="rojo" data-a="alterada" data-x="clase=emisor">Emisor no autorizado</button>
-    <button class="rojo" data-a="alterada" data-x="clase=nonce">Nonce repetido</button>
-    <div id="t-rechazo" class="alerta mono" style="margin-top:10px;min-height:54px"></div>
+
+  <div class="panel">
+    <div class="actor"><div class="sello" style="background:var(--violeta)">CN</div><div>
+      <h2>CONAGUA <span style="font-weight:400;color:var(--tenue)">· Autoridad Reguladora</span></h2>
+      <div class="papel">Asigna cuotas, revisa alertas, suspende/reactiva concesiones y sella el título en PDF.</div></div></div>
+    <div id="m-autoridad">
+      <div class="accion"><input type="number" id="f-m3" value="10000" min="1"><button class="agua" data-a="cuota" data-c="m3" title="CONAGUA firma AsignarCuota; queda como propuesta">Proponer cuota (m³)</button>
+        <div class="pista">Propone el volumen autorizado. No vale hasta que el Auditor cofirma: son dos firmas.</div></div>
+      <div class="accion"><input type="text" id="f-ruta" placeholder="ruta del PDF (vacío = título de ejemplo)"><button data-a="anclar" data-c="ruta" title="CONAGUA firma AnclarDocumento con el SHA-256 del archivo">Sellar título (PDF)</button>
+        <div class="pista">Guarda en la cadena la huella SHA-256 del título. El PDF no sale de esta computadora.</div></div>
+      <div class="accion"><input type="text" id="f-motivo" placeholder="motivo"><button class="rojo" data-a="suspender" data-c="motivo" title="CONAGUA firma Suspender; queda como propuesta">Suspender</button><button data-a="reactivar" data-c="motivo" title="CONAGUA firma Reactivar; queda como propuesta">Reactivar</button>
+        <div class="pista">Suspender bloquea la operación normal. Reactivar la restablece y limpia las alertas. Ambas necesitan la cofirma del Auditor.</div></div>
+    </div>
+    <div class="nota oculto" id="n-autoridad">Esta computadora no tiene la llave de CONAGUA.</div>
+  </div>
+
+  <div class="panel">
+    <div class="actor"><div class="sello" style="background:var(--bien)">AU</div><div>
+      <h2>Auditor Ambiental Independiente</h2>
+      <div class="papel">Cofirma decisiones críticas con CONAGUA y reporta desconexiones de sensores.</div></div></div>
+    <div class="grupo" style="margin-top:0;border:0;padding:0">Propuestas que esperan su firma</div>
+    <div id="t-propuestas"><span class="nota">Ninguna.</span></div>
+    <div class="pista">«Cofirmar» agrega la segunda firma; sólo entonces la decisión entra a un bloque.</div>
+    <div class="nota oculto" id="n-auditor">Esta computadora no tiene la llave del Auditor: sólo puede ver las propuestas.</div>
+    <div class="grupo">Vigilancia del heartbeat</div>
+    <div class="pista" id="t-vigilancia">—</div>
+    <div class="grupo">Otras pruebas de rechazo</div>
+    <div id="m-alteradas">
+      <button class="rojo" data-a="alterada" data-x="clase=firma" title="Cambia un dígito de la firma">Firma inválida</button>
+      <button class="rojo" data-a="alterada" data-x="clase=emisor" title="Firma con una llave que no está en el génesis">Emisor no autorizado</button>
+      <button class="rojo" data-a="alterada" data-x="clase=nonce" title="Dos transacciones distintas con el mismo nonce">Nonce repetido</button>
+      <div class="pista">Tres trampas más que cualquier nodo debe rechazar al verificar.</div>
+    </div>
   </div>
 </div>
-<div class="panel nota oculto" id="n-sensores">Esta computadora no tiene las llaves de los sensores: la planta y sus mandos están en la computadora de la Empresa.</div>
+
+<div class="panel" id="demo">
+  <div style="flex:0 0 150px"><div class="rotulo" style="color:var(--aviso)">Controles de demo</div>
+    <div class="pista">No son parte del sistema real: sirven para ensayar.</div></div>
+  <div class="accion" id="m-reiniciar"><button class="rojo" data-a="reiniciar" data-confirmar="¿Borrar la cadena en TODOS los nodos y volver al génesis?">Reiniciar cadena (volver a Génesis)</button>
+    <div class="pista">Los tres nodos borran su cadena y su lista de espera y empiezan de cero. Las llaves no cambian.</div></div>
+  <div class="nota oculto" id="n-reiniciar" style="flex:1">El reinicio sólo existe en redes de demostración (génesis creado con <span class="mono">preparar-demo</span> o <span class="mono">--demo</span>).</div>
+  <div class="accion" id="m-reparar"><button data-a="reparar">Reparar equipo físico</button>
+    <div class="pista">Sella la carcasa y quita el imán en el dibujo. La alerta en la cadena no se borra: la quita CONAGUA al reactivar.</div></div>
+  <div class="accion" id="m-normal"><button data-a="escenario" data-x="nombre=normal">Escenario normal automático</button>
+    <div class="pista">Abre al 50 %, extrae unos pasos y cierra, con lecturas reproducibles.</div></div>
+</div>
 
 <div class="panel">
   <div class="rotulo" style="margin-bottom:10px">Últimos bloques · clic para ver sus firmas en el explorador</div>
@@ -317,6 +374,7 @@ input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
     <div id="avisos" class="nota"></div>
   </div>
 </div>
+<footer>Escenario ficticio con fines académicos (Blockchain SIS4413, Universidad Anáhuac México). Los nombres CONAGUA y Coca-Cola se usan sólo como ejemplo de autoridad y empresa concesionaria: ningún dato, lectura o incumplimiento mostrado aquí es real.</footer>
 <div id="aviso" class="oculto">Sin conexión con el panel. ¿Sigue abierta su ventana?</div>
 
 <script>
@@ -326,10 +384,10 @@ const $ = id => document.getElementById(id);
 const COLOR = {EN_REGLA_CERRADA:"#5fe08a", EXTRAYENDO:"#39c6ff", CUOTA_AGOTADA:"#ffb547",
                ALERTA_INTEGRIDAD:"#ff5d6c", SUSPENDIDA:"#9b8cff"};
 const NOMBRE = {sensor_valvula:"válvula", sensor_caudal:"caudalímetro", sensor_sabotaje:"anti-sabotaje",
-                sensor_energia:"energía", autoridad:"Autoridad", auditor:"Auditor", intruso:"desconocido"};
+                sensor_energia:"energía", autoridad:"CONAGUA", auditor:"Auditor", intruso:"desconocido"};
 // De dónde sale el «paquete» de cada emisor, y adónde llega (el nodo).
 const ORIGEN = {sensor_valvula:[370,51], sensor_caudal:[699,69], sensor_sabotaje:[699,105],
-                sensor_energia:[769,267], autoridad:[72,33], auditor:[180,33], intruso:[266,33]};
+                sensor_energia:[733,267], autoridad:[72,33], auditor:[180,33], intruso:[266,33]};
 const DESTINO = [881, 47];
 let ultimoEvento = 0, primeraVez = true, bloquesVistos = new Set();
 // Una zona sólo se redibuja si sus datos cambiaron: así un botón no se
@@ -356,6 +414,7 @@ $("f-apertura").addEventListener("input", e => $("f-apertura-v").textContent = e
 document.addEventListener("click", ev => {
   const boton = ev.target.closest("button[data-a]");
   if (!boton) return;
+  if (boton.dataset.confirmar && !window.confirm(boton.dataset.confirmar)) return;
   const datos = new URLSearchParams({codigo: CODIGO, accion: boton.dataset.a, desde: "tablero"});
   if (boton.dataset.c) datos.set(boton.dataset.c, $("f-" + boton.dataset.c).value);
   if (boton.dataset.x) { const [k, v] = boton.dataset.x.split("="); datos.set(k, v); }
@@ -391,17 +450,20 @@ function lanzarPaquete(evento) {
 }
 
 // ------------------------------------------------------------ dibujar
-function dibujarPlanta(f, c) {
-  const abierta = f.apertura > 0, fluye = f.lpm > 0 && f.energia;
+function dibujarPlanta(f, c, bypass) {
+  const abierta = f.apertura > 0, fluye = (f.lpm > 0 && f.energia) || bypass;
+  $("bypass-flujo").setAttribute("opacity", bypass ? 1 : 0);
+  $("bypass-tubo").setAttribute("stroke", bypass ? "#6b2b33" : "#2a3445");
+  $("bypass-texto").style.display = bypass ? "" : "none";
   $("compuerta").setAttribute("height", 20 * (1 - f.apertura / 100));
   $("volante").style.transform = `rotate(${f.apertura * 3.6}deg)`;
   $("v-apertura").textContent = abierta ? `ABIERTA ${f.apertura} %` : "CERRADA";
   $("v-apertura").style.fill = abierta ? "var(--agua)" : "";
   // agua después de la válvula: sólo si está abierta
-  $("agua-salida").setAttribute("opacity", abierta ? .35 + .65 * f.apertura / 100 : 0);
+  $("agua-salida").setAttribute("opacity", abierta ? .35 + .65 * f.apertura / 100 : bypass ? .5 : 0);
   const rapidez = f.lpm_maximo ? Math.max(.08, f.lpm / f.lpm_maximo) : .08;
   for (const id of ["flujo-a", "flujo-b"]) {
-    $(id).setAttribute("opacity", abierta ? 1 : 0);
+    $(id).setAttribute("opacity", abierta || (bypass && id === "flujo-b") ? 1 : 0);
     $(id).style.setProperty("--dur", (0.5 / rapidez).toFixed(2) + "s");
   }
   // caudalímetro: el rotor gira más rápido con más caudal
@@ -430,10 +492,15 @@ function dibujarPlanta(f, c) {
   document.querySelectorAll(".sensor .ledS").forEach(led => {
     if (led.closest("g").id.startsWith("s-sensor_")) led.style.opacity = f.energia ? 1 : .2; });
   $("t-escenario").textContent = f.escenario ? `Escenario «${f.escenario}» en curso…` : "";
-  // tanque de la empresa: fracción de la cuota ya usada (dato de la cadena)
+  // tanque: lo extraído contra la cuota (datos de la cadena, no del simulador)
   const usado = c && c.cuota_m3 ? Math.min(1, 1 - c.saldo_m3 / c.cuota_m3) : 0;
-  $("nivel").setAttribute("height", 142 * usado); $("nivel").setAttribute("y", 260 - 142 * usado);
+  $("nivel").setAttribute("height", 160 * usado); $("nivel").setAttribute("y", 260 - 160 * usado);
   $("v-extraido").textContent = Math.round(usado * 100) + " %";
+  $("v-tanque-a").textContent = c ? num(c.cuota_m3 - c.saldo_m3, 0) + " m³ extraídos" : "sin cuota asignada";
+  $("v-tanque-b").textContent = c ? (c.saldo_m3 > 0 ? "quedan " + num(c.saldo_m3, 0) + " m³" : "CUOTA AGOTADA") : "";
+  $("v-tanque-b").style.fill = c && c.saldo_m3 === 0 ? "#ff5d6c" : "";
+  $("tanque").setAttribute("stroke", c && c.saldo_m3 === 0 ? "#ff5d6c" : "#2c384b");
+  $("tanque").classList.toggle("alarma", !!(c && c.saldo_m3 === 0 && abierta));
 }
 
 function dibujarCadena(d) {
@@ -457,7 +524,7 @@ function dibujarCadena(d) {
   if (d.fisico && c) {
     const igual = d.fisico.apertura === c.valvula;
     $("t-compara").textContent = igual
-      ? `La válvula física (${d.fisico.apertura} %) coincide con la registrada.`
+      ? `La válvula física (${d.fisico.apertura} %) coincide con la registrada en la cadena.`
       : `La válvula física está al ${d.fisico.apertura} % y la cadena aún dice ${c.valvula} %: la transacción viaja o espera un bloque.`;
   } else $("t-compara").textContent = c ? "—" : "Todavía no hay nada registrado para esta concesión.";
 
@@ -469,6 +536,7 @@ function dibujarCadena(d) {
     caja.append(el("span", "nota mono", "id " + p.id.slice(0, 10) + " · firmada sólo por la Autoridad "));
     if (d.mandos.auditor) {
       const b = el("button", "agua", "Cofirmar como Auditor");
+      b.title = "El Auditor agrega su firma; la decisión entra al siguiente bloque";
       b.dataset.a = "cofirmar"; b.dataset.id = p.id; b.style.marginTop = "6px"; caja.append(el("br"), b);
     }
     return caja;
@@ -539,10 +607,24 @@ async function actualizar() {
     if (nota) nota.classList.toggle("oculto", hay);
   }
   $("m-alteradas").classList.toggle("oculto", !d.mandos.sensores);
+  $("f-ruta").title = "Vacío = " + d.titulo_ejemplo;
   $("planta").parentElement.classList.toggle("oculto", !d.mandos.sensores);
   $("t-vivo").classList.toggle("mal", !d.cadena);
   if (d.cadena) dibujarCadena(d);
-  if (d.fisico) dibujarPlanta(d.fisico, d.cadena ? d.cadena.concesiones[d.concesion] : null);
+  const c = d.cadena ? d.cadena.concesiones[d.concesion] : null;
+  if (d.fisico) dibujarPlanta(d.fisico, c, d.bypass);
+  // barra de demo y vigilancia del Auditor
+  $("m-reiniciar").classList.toggle("oculto", !d.demo); $("n-reiniciar").classList.toggle("oculto", d.demo);
+  $("m-reparar").classList.toggle("oculto", !d.mandos.sensores); $("m-normal").classList.toggle("oculto", !d.mandos.sensores);
+  $("t-intervalo").textContent = d.intervalo_heartbeat + 10;
+  if (!c) $("t-vigilancia").textContent = "Empieza cuando la concesión tenga cuota.";
+  else {
+    const hace = Math.max(0, Math.round(Date.now() / 1000 - c.ultimo_heartbeat));
+    $("t-vigilancia").textContent = (d.mandos.auditor ? "Este panel vigila por el Auditor. " : "") +
+      `Último heartbeat registrado en la cadena hace ${hace} s` +
+      (c.desconexion_reportada ? " · DESCONEXIÓN YA REPORTADA" : ` (se reporta a los ${d.intervalo_heartbeat + 10} s).`);
+    $("t-vigilancia").style.color = c.desconexion_reportada || hace > d.intervalo_heartbeat ? "var(--mal)" : "";
+  }
   dibujarEventos(d.eventos);
   primeraVez = false;
 }

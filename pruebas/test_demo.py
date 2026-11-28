@@ -1,0 +1,241 @@
+"""Pruebas del modo demostración: reinicio de la cadena, calibración y mandos nuevos."""
+
+import json
+import socket
+import time
+import unittest
+
+from agua import bloques, minado, panel
+from agua.cadena import Cadena
+
+from .ayudas import CONCESION, SENSORES, crear_mundo, esperar, minar_bloque, puertos_libres, tx, tx_cuota
+from .test_pantallas import pedir
+from .test_red import RedDePrueba
+
+
+class PruebasCalibracion(unittest.TestCase):
+    def test_bits_segun_la_velocidad(self):
+        self.assertEqual(minado.bits_recomendados(1_000_000, 3, 4), 24)      # 2^24 ≈ 16.7 M
+        self.assertLess(minado.bits_recomendados(150_000, 3, 4), 24)         # laptop lenta: más fácil
+        self.assertGreater(minado.bits_recomendados(8_000_000, 3, 4), 24)
+        self.assertEqual(minado.bits_recomendados(0.001), 12)                # nunca menos de 12
+        self.assertEqual(minado.bits_recomendados(1e15), 30)                 # ni más de 30
+        self.assertGreater(minado.medir_hashes_por_segundo(0.1), 1000)
+
+
+class PruebasBloquesViejos(unittest.TestCase):
+    def test_no_valen_bloques_anteriores_al_reinicio(self):
+        ctx, ll = crear_mundo(demo=True)
+        from .ayudas import Reloj
+        reloj = Reloj()
+        cadena = Cadena(ctx)
+        viejo = minar_bloque(ctx, ll, cadena.bloque_punta(), [tx_cuota(ctx, ll, reloj, 100)])
+        cadena.desde = viejo["t"] + 1
+        with self.assertRaisesRegex(ValueError, "anterior al último reinicio"):
+            cadena.agregar(viejo)
+
+
+class PruebasRedNormal(RedDePrueba):
+    def test_una_red_real_no_se_puede_reiniciar(self):
+        self.asignar_cuota()
+        with self.assertRaisesRegex(ValueError, "no es de demostración"):
+            self.nodos["joseph"].reiniciar_cadena()
+        # Tampoco con un aviso firmado por un nodo autorizado, llegue como llegue.
+        nodo = self.nodos["joseph"]
+        marca = int(time.time())
+        aviso = {"marca": marca, "firmante": nodo.publica,
+                 "firma": __import__("agua.cripto").cripto.firmar(nodo.sk, nodo._texto_reinicio(marca))}
+        self.assertFalse(self.nodos["pinto"].aplicar_reinicio(aviso))
+        self.nodos["joseph"].red.difundir(dict(aviso, tipo="reinicio"))
+        time.sleep(0.5)
+        self.assertTrue(all(n.cadena.altura() == 1 for n in self.nodos.values()))
+        self.assertFalse(self.nodos["joseph"].resumen()["modo_demo"])
+
+
+class PruebasReinicio(RedDePrueba):
+    demo = True
+
+    def alturas(self):
+        return [n.cadena.altura() for n in self.nodos.values()]
+
+    def test_reinicio_llega_a_los_tres_nodos_y_se_puede_seguir(self):
+        self.asignar_cuota()
+        joseph = self.nodos["joseph"]
+        joseph.minar_auto = False                    # deja algo en espera para ver que se limpia
+        for nodo in self.nodos.values():
+            nodo.minar_auto = False
+        joseph.recibir_tx(tx(self.ctx, self.ll, self.reloj, "ValvulaAbierta", {"apertura": 9},
+                             "sensor_valvula"))
+        self.assertTrue(esperar(lambda: all(n.espera for n in self.nodos.values())))
+        self.nodos["vazquez"].reiniciar_cadena()
+        self.assertTrue(esperar(lambda: self.alturas() == [0, 0, 0]))
+        for nombre, nodo in self.nodos.items():
+            self.assertEqual((len(nodo.espera), len(nodo.propuestas)), (0, 0))
+            self.assertEqual(nodo.cadena.estado()["concesiones"], {})
+            self.assertFalse((self.carpeta / "datos" / nombre / "cadena.json").exists())
+            self.assertIn("[REINICIO DE DEMO]", self.texto(nombre))
+        # La red sigue sirviendo: se asigna otra cuota y se mina sobre el génesis.
+        for nodo in self.nodos.values():
+            nodo.minar_auto = True
+        time.sleep(1.1)                              # las transacciones nuevas llevan fecha posterior al reinicio
+        self.reloj.t = int(time.time())
+        self.asignar_cuota(500)
+        self.assertTrue(esperar(lambda: self.misma_punta(1)))
+        self.assertEqual(self.nodos["pinto"].cadena.estado()["concesiones"][CONCESION]["cuota_l"], 500_000)
+
+    def test_un_nodo_que_estaba_apagado_no_revive_la_cadena_vieja(self):
+        self.asignar_cuota()
+        self.assertTrue(esperar(self.sin_pendientes))
+        self.nodos.pop("pinto").detener()            # se apaga con la cadena vieja en su disco
+        self.assertTrue(esperar(lambda: all(len(n.red.nombres_conectados()) == 1
+                                            for n in self.nodos.values())))
+        self.nodos["joseph"].reiniciar_cadena()
+        self.assertTrue(esperar(lambda: self.alturas() == [0, 0]))
+        regresa = self.arrancar("pinto")
+        self.assertIn("1 bloques cargados", self.texto("pinto"))
+        self.assertTrue(esperar(lambda: regresa.cadena.altura() == 0
+                                and "[REINICIO DE DEMO]" in self.texto("pinto")))
+        time.sleep(1)
+        self.assertEqual(self.alturas(), [0, 0, 0])      # nadie adoptó la cadena vieja
+        # Y al reiniciar el proceso recuerda el reinicio (no acepta bloques viejos).
+        self.nodos.pop("pinto").detener()
+        otra_vez = self.arrancar("pinto")
+        self.assertEqual(otra_vez.cadena.desde, self.nodos["joseph"].cadena.desde)
+        self.assertGreater(otra_vez.cadena.desde, 0)
+
+    def test_aviso_de_reinicio_falso_o_repetido_se_ignora(self):
+        self.asignar_cuota()
+        nodo = self.nodos["joseph"]
+        marca = int(time.time())
+        from agua import cripto
+        de_sensor = {"marca": marca, "firmante": cripto.publica_hex(self.ll["sensor_caudal"]),
+                     "firma": cripto.firmar(self.ll["sensor_caudal"], nodo._texto_reinicio(marca))}
+        mal_firmado = {"marca": marca, "firmante": nodo.publica, "firma": "11" * 64}
+        del_futuro = {"marca": marca + 10_000, "firmante": nodo.publica,
+                      "firma": cripto.firmar(nodo.sk, nodo._texto_reinicio(marca + 10_000))}
+        for aviso in (de_sensor, mal_firmado, del_futuro, None, "x", {"marca": "1"}):
+            self.assertFalse(nodo.aplicar_reinicio(aviso))
+        self.assertEqual(nodo.cadena.altura(), 1)
+        nodo.reiniciar_cadena()
+        self.assertFalse(nodo.aplicar_reinicio(nodo.reinicio))           # repetido
+
+    def test_el_reinicio_por_red_solo_se_acepta_desde_la_misma_computadora(self):
+        self.asignar_cuota()
+        nodo = self.nodos["vazquez"]
+
+        class ClienteLejano:
+            cliente, nombre, remoto = True, "cliente:lejano", "192.168.1.50"
+
+            def __init__(self):
+                self.recibido = []
+
+            def enviar(self, mensaje):
+                self.recibido.append(mensaje)
+
+        lejano = ClienteLejano()
+        nodo._al_mensaje(lejano, {"tipo": "reiniciar"})
+        self.assertFalse(lejano.recibido[0]["aceptada"])
+        self.assertIn("desde esta computadora", lejano.recibido[0]["motivo"])
+        self.assertEqual(nodo.cadena.altura(), 1)
+
+
+class PruebasPanelDemo(RedDePrueba):
+    demo = True
+    intervalo_heartbeat = 2
+
+    def setUp(self):
+        super().setUp()
+        self.puerto = puertos_libres(1)[0]
+        self.tablero = panel.crear(
+            self.ctx, "127.0.0.1", self.red["vazquez"][1], CONCESION,
+            {rol: self.ll[rol] for rol in SENSORES}, self.ll["autoridad"], self.ll["auditor"],
+            semilla=7, segundos_por_tick=0.3)
+        self.tablero.margen_vigilancia = 3
+        servidor = panel.iniciar(self.tablero, self.puerto)
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        self.addCleanup(setattr, self.tablero.simulador, "detenido", True)
+        self.addCleanup(setattr, self.tablero, "detenido", True)
+        self.addCleanup(self.tablero.cliente.cerrar)
+        self.addCleanup(self.tablero.simulador.cliente.cerrar)
+        self.url = f"http://127.0.0.1:{self.puerto}"
+
+    def apretar(self, accion, **campos):
+        codigo, cuerpo = pedir(self.url + "/accion", dict(
+            campos, accion=accion, codigo=self.tablero.codigo, desde="tablero"))
+        self.assertEqual((codigo, cuerpo), (200, "{}"))
+
+    def api(self):
+        return json.loads(pedir(self.url + "/api")[1])
+
+    def concesion(self):
+        return self.nodos["pinto"].cadena.estado()["concesiones"].get(CONCESION)
+
+    def bitacora(self):
+        return "\n".join(self.tablero.bitacora)
+
+    def cuota_por_el_panel(self, m3):
+        self.apretar("cuota", m3=str(m3))
+        self.assertTrue(esperar(lambda: self.nodos["pinto"].propuestas))
+        self.apretar("cofirmar", id=next(iter(self.nodos["pinto"].propuestas)))
+        self.assertTrue(esperar(lambda: self.concesion() is not None))
+
+    def test_tablero_con_nombres_y_ayudas(self):
+        pagina = pedir(self.url + "/")[1]
+        for texto in ("CONAGUA", "Autoridad Reguladora", "Coca-Cola", "Empresa Concesionaria",
+                      "Auditor Ambiental Independiente", "Controles de demo",
+                      "Reiniciar cadena (volver a Génesis)", "Bypass (flujo con válvula cerrada)",
+                      "Manipular lectura (output alterado)", "Corte de energía / desconexión",
+                      "Dejar válvula abierta (exceso de cuota)", "Sellar título (PDF)",
+                      "TANQUE COCA-COLA", "Escenario ficticio con fines académicos"):
+            self.assertIn(texto, pagina)
+        self.assertGreaterEqual(pagina.count('class="pista"'), 12)       # micro-instrucciones
+        self.assertTrue(self.api()["demo"])
+
+    def test_bypass_sellar_titulo_y_reinicio_desde_el_panel(self):
+        self.cuota_por_el_panel(10000)
+        # Sellar el título de ejemplo: a la cadena sólo va su SHA-256.
+        self.apretar("anclar", ruta="")
+        self.assertTrue(esperar(lambda: self.nodos["pinto"].cadena.estado()["documentos"]))
+        documento = self.nodos["pinto"].cadena.estado()["documentos"][0]
+        from agua import cripto
+        self.assertEqual(documento["sha256"], cripto.sha256_hex(panel.TITULO_EJEMPLO.read_bytes()))
+        self.assertTrue(panel.TITULO_EJEMPLO.read_bytes().startswith(b"%PDF-"))
+        self.apretar("anclar", ruta="/no/existe.pdf")
+        self.assertIn("No se encontró el archivo", self.bitacora())
+        # Bypass: sólo con la válvula cerrada, y provoca la alerta de inconsistencia.
+        self.apretar("abrir", apertura="50")
+        self.apretar("bypass")
+        self.assertIn("Cierra primero la válvula", self.bitacora())
+        self.apretar("cerrar")
+        self.apretar("bypass")
+        self.assertTrue(self.api()["bypass"])
+        self.assertTrue(esperar(lambda: any("válvula cerrada" in a for a in self.concesion()["alertas"])))
+        # Reinicio: los tres nodos al génesis y el equipo simulado como nuevo.
+        self.apretar("sabotaje", causa="carcasa")
+        self.apretar("reiniciar")
+        self.assertTrue(esperar(lambda: all(n.cadena.altura() == 0 for n in self.nodos.values())))
+        self.assertIn("REINICIO", self.bitacora())
+        datos = self.api()
+        self.assertEqual((datos["cadena"]["altura"], datos["cadena"]["concesiones"]), (0, {}))
+        fisico = datos["fisico"]
+        self.assertEqual((fisico["apertura"], fisico["acumulado_m3"], fisico["carcasa_abierta"]),
+                         (0, 0.0, False))
+        # Y se puede volver a empezar.
+        time.sleep(1.1)
+        self.cuota_por_el_panel(500)
+        self.assertEqual(self.concesion()["cuota_l"], 500_000)
+
+    def test_el_auditor_reporta_solo_la_desconexion(self):
+        self.cuota_por_el_panel(10000)
+        self.apretar("cortar")
+        self.assertTrue(esperar(lambda: any("Desconexión sospechosa" in a
+                                            for a in self.concesion()["alertas"]), segundos=30))
+        quienes = [(e["quien"], e["tipo"], e["aceptada"]) for e in self.api()["eventos"]]
+        self.assertIn(("auditor", "DesconexionSospechosa", True), quienes)
+        time.sleep(4)                                # no la reporta dos veces
+        self.assertEqual(sum("Desconexión" in a for a in self.concesion()["alertas"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

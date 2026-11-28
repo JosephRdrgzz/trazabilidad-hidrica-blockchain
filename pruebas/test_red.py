@@ -24,9 +24,10 @@ from .ayudas import (CONCESION, NODOS, SENSORES, Reloj, crear_mundo, esperar, mi
 class RedDePrueba(unittest.TestCase):
     bits = 10
     intervalo_heartbeat = 30
+    demo = False
 
     def setUp(self):
-        self.ctx, self.ll = crear_mundo(self.bits, self.intervalo_heartbeat)
+        self.ctx, self.ll = crear_mundo(self.bits, self.intervalo_heartbeat, self.demo)
         self.reloj = Reloj()
         self.carpeta = Path(tempfile.mkdtemp(prefix="agua-pruebas-"))
         puertos = puertos_libres(3)

@@ -31,7 +31,7 @@ ESCENARIOS = ("normal", "agotar-cuota", "sabotaje", "desconexion", "tx-alterada"
 
 class Simulador:
     def __init__(self, contexto, cliente, llaves_sensores, concesion, semilla=2026,
-                 caudal_maximo_lpm=3000, minutos_por_tick=30, segundos_por_tick=2.0,
+                 caudal_maximo_lpm=3000, minutos_por_tick=120, segundos_por_tick=2.0,
                  avisar=print):
         faltan = [rol for rol in SENSORES if rol not in llaves_sensores]
         if faltan:
@@ -59,6 +59,7 @@ class Simulador:
         self.carcasa_abierta = False
         self.iman_cerca = False
         self.ultimo_latido = 0.0            # hora del último heartbeat emitido
+        self.bypass_hasta = 0.0             # mientras dure, corre agua por el desvío
         self.al_enviar = None               # función(rol, tx, respuesta) opcional
 
     # ------------------------------------------------------------ envío
@@ -127,6 +128,30 @@ class Simulador:
         self.energia = True
         self.avisar("  Energía restaurada.")
         return self.reportar("sensor_energia", "Heartbeat", {"energia": True})
+
+    def bypass(self, litros=20000):
+        """Toma clandestina: agua por un desvío mientras la válvula sigue cerrada.
+
+        El caudalímetro (aguas abajo) sí la mide y lo reporta; como el sensor
+        de válvula dice «cerrada», la cadena detecta la contradicción.
+        """
+        if self.apertura > 0:
+            raise ValueError("Cierra primero la válvula: el bypass es agua que pasa "
+                             "con la válvula cerrada")
+        self.bypass_hasta = time.time() + 6
+        self.acumulado_l += litros
+        return self.fuga(litros)
+
+    def reiniciar_fisico(self):
+        """Deja el equipo simulado como nuevo (al reiniciar la cadena de demo)."""
+        self.apertura = 0
+        self.energia = True
+        self.acumulado_l = 0
+        self.lpm_actual = 0
+        self.carcasa_abierta = False
+        self.iman_cerca = False
+        self.ultimo_latido = 0.0
+        self.bypass_hasta = 0.0
 
     def fuga(self, litros):
         """Caudal medido con la válvula cerrada: inconsistencia entre sensores."""

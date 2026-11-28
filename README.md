@@ -64,7 +64,7 @@ Cuatro niveles, del más simple al más completo. Hagan los tres primeros cada q
 sh scripts/pruebas.sh
 ```
 
-Debe terminar con `Ran 82 tests` y `OK` (unos 40 segundos). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
+Debe terminar con `Ran 92 tests` y `OK` (cerca de un minuto). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
 
 Qué cubren: criptografía y Merkle, keystore, reglas de la concesión, bifurcaciones, tres nodos reales (réplica, nodo que regresa, bloque alterado), simulador, Shamir, las 21 regresiones de la auditoría y las dos pantallas.
 
@@ -77,7 +77,7 @@ scripts\instalar.bat
 scripts\pruebas.bat
 ```
 
-Mismo resultado esperado: `Ran 82 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
+Mismo resultado esperado: `Ran 92 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
 
 Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat` y el manejo de sockets en Windows se escribieron en macOS y este es su primer uso real.
 
@@ -103,7 +103,9 @@ Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat`
 8. Comparar los tres exploradores. ✔ Misma altura y mismo último hash; en «Pares conectados», `misma cadena`.
 9. En la consola de un nodo: `verificar` (✔ archivo íntegro), `alterar-bloque 2`, `verificar` (✔ lista de problemas), `salir` y volver a arrancarlo (✔ `ARCHIVO LOCAL RECHAZADO` y se recupera de los pares).
 
-Para empezar de cero, cerrar todo y borrar la carpeta `demo_local/`.
+Para volver a la cadena vacía sin cerrar nada: botón **«Reiniciar cadena (volver a Génesis)»** en la barra «Controles de demo» del tablero (o `reiniciar-cadena` en la consola de un nodo). Para empezar totalmente de cero (llaves nuevas), cerrar todo y borrar la carpeta `demo_local/`.
+
+El detalle de cada botón y las dos rutas de demostración (operación normal y anomalías) están en el manual de uso.
 
 ### D. Ensayo en red real (Mac + 2 Windows)
 
@@ -208,7 +210,9 @@ Cuando estén las 9 llaves públicas en el repositorio, Joseph ejecuta:
 python -m agua genesis
 ```
 
-y sube `config/genesis.json`. Los otros dos hacen `git pull`. **Los tres deben tener exactamente el mismo génesis**: es lo que define qué llaves están autorizadas. Si alguien lo regenera, es otra cadena y los nodos se rechazan entre sí.
+y sube `config/genesis.json`. Los otros dos hacen `git pull`.
+
+La dificultad se calibra sola con la velocidad de la computadora que arma el génesis, buscando un bloque cada ~4 s entre los tres nodos (se puede fijar con `--bits N`). Para los **ensayos** conviene `python -m agua genesis --demo`: habilita el botón «Reiniciar cadena». Para la **entrega**, armar el génesis sin `--demo`: en una red real la cadena no se puede reiniciar. **Los tres deben tener exactamente el mismo génesis**: es lo que define qué llaves están autorizadas. Si alguien lo regenera, es otra cadena y los nodos se rechazan entre sí.
 
 ### 3.3 Cada quien configura las IP
 
@@ -291,13 +295,14 @@ Explorador de cada quien: <http://127.0.0.1:7001>. Panel: <http://127.0.0.1:8001
 | `verificar-documento ARCHIVO` | Compara un archivo con los hashes anclados |
 | `reporte CONC ARCHIVO`, `verificar-reporte ARCHIVO` | Exporta y verifica el reporte de cumplimiento |
 | `minar si\|no\|ahora`, `aislar`, `reconectar` | Controles para demostrar bifurcaciones |
+| `reiniciar-cadena` | Sólo en redes de demostración: los tres nodos vuelven al génesis |
 
 Las acciones críticas (`asignar-cuota`, `suspender`, `reactivar`) necesitan **dos firmas**: la Autoridad propone y el Auditor cofirma. Sin la segunda firma no entran a ningún bloque.
 
 ### Pantallas
 
 - **Explorador de bloques** (lo abre cada nodo): lista de bloques con hash, hash previo y nonce; detalle de cada bloque con sus comprobaciones; cada transacción con sus firmas y si son válidas; estado de las concesiones; pares con su altura. Se recarga sola cada 3 s. Sólo lectura.
-- **Tablero / panel de control** (`python -m agua panel --nodo N`): la toma de agua dibujada y animada con el estado del simulador. Se ve la válvula girar y el agua correr, el rotor del caudalímetro, la carcasa abrirse o el imán acercarse, y el latido de la energía. Cada transacción viaja como un punto del sensor al nodo: verde si se acepta, rojo si se rechaza. Incluye los botones de sensores, escenarios, Autoridad, Auditor y las cuatro transacciones alteradas. En `/clasico` está la misma funcionalidad sin JavaScript.
+- **Tablero / panel de control** (`python -m agua panel --nodo N`): la toma de agua dibujada y animada con el estado del simulador. Se ve la válvula girar y el agua correr, el rotor del caudalímetro, la carcasa abrirse o el imán acercarse, y el latido de la energía. Cada transacción viaja como un punto del sensor al nodo: verde si se acepta, rojo si se rechaza. Los mandos van en una tarjeta por actor —**Coca-Cola** (Empresa Concesionaria), **CONAGUA** (Autoridad Reguladora) y **Auditor Ambiental Independiente**—, cada botón con una línea que explica qué hace, más una barra de «Controles de demo» con el reinicio de cadena. Los nombres son un escenario ficticio. En `/clasico` está la misma funcionalidad sin JavaScript.
 
 ### Simulador por teclado
 
@@ -339,7 +344,7 @@ Sólo necesita `config/genesis.json`.
 
 ```
 agua/        código (15 módulos, comentados en español)
-pruebas/     82 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas)
+pruebas/     92 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas, 10 del modo demo)
 config/      genesis.json, publicas/, red.ejemplo.json
 scripts/     instalar, arrancar_nodo, arrancar_panel, arrancar_simulador, demo_local, pruebas (.sh y .bat)
 llaves/      keystores cifrados            (no se sube)
@@ -360,7 +365,8 @@ Cada nodo guarda su cadena en `datos/NOMBRE/cadena.json`. Al arrancar la valida 
 | `Contraseña incorrecta o archivo alterado` | Contraseña equivocada (no hay forma de recuperarla; para la Autoridad existe Shamir). |
 | `Address already in use` | Ya hay un nodo en ese puerto; ciérralo con `salir`. |
 | El simulador dice que la concesión no tiene cuota | Falta `asignar-cuota` (Autoridad) y `cofirmar` (Auditor). |
-| Los bloques tardan mucho o salen muchas bifurcaciones | Ajustar la dificultad al crear el génesis: `python -m agua genesis --bits 23` (más rápido) o `25` (más lento). |
+| Los bloques tardan mucho o salen muchas bifurcaciones | La dificultad se calibra con la máquina que crea el génesis. Recrearlo en la computadora más lenta, o fijarla: `python -m agua genesis --bits 22` (más rápido) o `25` (más lento). En modo local: borrar `demo_local` y volver a ejecutar `scripts/demo_local`. |
+| La cadena quedó revuelta tras muchas pruebas | En una red de demostración: botón «Reiniciar cadena (volver a Génesis)». En la red real: apagar los tres nodos y borrar `datos/` en los tres. |
 | Los relojes de las computadoras difieren más de 2 minutos | Sincronizar la hora del sistema; los bloques «del futuro» se rechazan. |
 
 ## 7. Límites que conviene decir en la presentación

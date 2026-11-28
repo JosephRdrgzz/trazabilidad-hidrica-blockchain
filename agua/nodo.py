@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import bloques, cripto, minado, reglas
 from .cadena import Cadena
-from .config import nombre_de
+from .config import cargar_json, guardar_json, nombre_de
 from .red import Red
 
 LOTE_SINCRONIZACION = 50
@@ -55,6 +55,9 @@ class Nodo:
         self.ultimo_nonce = 0
         self.info_pares = {}              # nombre -> (altura, punta) que anunció cada par
         self.ruta_cadena = Path(base) / "datos" / nombre / "cadena.json"
+        self.ruta_reinicio = self.ruta_cadena.with_name("reinicio.json")
+        self.reinicio = None              # (modo demo) último reinicio firmado que se aplicó
+        self._cargar_reinicio()
         self._cargar_cadena()
         pares = {n: d for n, d in red_config.items() if n != nombre}
         # Llave pública que el génesis asocia a cada par: «nodo-<nombre>».
@@ -65,7 +68,8 @@ class Nodo:
         self.red = Red(nombre, red_config[nombre][1], pares, contexto["id_red"],
                        llaves_de_pares, lambda datos: cripto.firmar(self.sk, datos),
                        cripto.verificar_firma,
-                       lambda: {"punta": self.cadena.punta, "altura": self.cadena.altura()},
+                       lambda: {"punta": self.cadena.punta, "altura": self.cadena.altura(),
+                                "reinicio": self.reinicio},
                        self._al_mensaje, self._al_conectar, self.avisar, escuchar_en)
 
     # ------------------------------------------------------------ utilidades
@@ -84,9 +88,78 @@ class Nodo:
         except ValueError as error:
             apartado = self.ruta_cadena.with_name(f"cadena.alterada.{int(time.time())}.json")
             self.ruta_cadena.replace(apartado)
+            desde = self.cadena.desde
             self.cadena = Cadena(self.contexto)
+            self.cadena.desde = desde
             self.avisar(f"[cadena] ARCHIVO LOCAL RECHAZADO: {error}")
             self.avisar(f"[cadena] se apartó como {apartado.name}; se pedirá la cadena a los pares")
+
+    # ------------------------------------------------------------ reinicio (sólo demo)
+    # En una red de demostración (génesis con "modo_demo": true) cualquier nodo
+    # puede pedir «volver al génesis». El aviso va firmado por un nodo
+    # autorizado y lleva una marca de tiempo: todos borran su cadena y dejan de
+    # aceptar bloques anteriores a esa marca, de modo que un nodo que estuvo
+    # apagado no puede «revivir» la cadena vieja. En una red real no existe.
+
+    def _texto_reinicio(self, marca):
+        return f"agua-reinicio|{self.contexto['id_red']}|{marca}".encode("utf-8")
+
+    def _reinicio_valido(self, aviso):
+        """True si el aviso está bien formado y firmado por un nodo autorizado."""
+        if not self.contexto["modo_demo"] or not isinstance(aviso, dict):
+            return False
+        marca, firmante, firma = aviso.get("marca"), aviso.get("firmante"), aviso.get("firma")
+        ficha = self.contexto["autorizados"].get(firmante) if isinstance(firmante, str) else None
+        return (type(marca) is int and 0 < marca <= time.time() + reglas.TOLERANCIA_RELOJ
+                and ficha is not None and ficha["rol"] == "nodo" and isinstance(firma, str)
+                and cripto.verificar_firma(firmante, self._texto_reinicio(marca), firma))
+
+    def _cargar_reinicio(self):
+        """Al arrancar: recuerda el último reinicio para no aceptar bloques viejos."""
+        if not self.ruta_reinicio.exists():
+            return
+        try:
+            aviso = cargar_json(self.ruta_reinicio)
+        except (OSError, ValueError):
+            aviso = None
+        if self._reinicio_valido(aviso):
+            self.reinicio = {k: aviso[k] for k in ("marca", "firmante", "firma")}
+            self.cadena.desde = aviso["marca"]
+
+    def reiniciar_cadena(self):
+        """Pide a toda la red de demostración volver al bloque génesis."""
+        if not self.contexto["modo_demo"]:
+            raise ValueError("Esta red no es de demostración: la cadena no se puede reiniciar")
+        with self.candado:
+            previa = self.reinicio["marca"] if self.reinicio else 0
+            marca = max(int(time.time()), self.cadena.bloque_punta()["t"] + 1, previa + 1)
+        aviso = {"marca": marca, "firmante": self.publica,
+                 "firma": cripto.firmar(self.sk, self._texto_reinicio(marca))}
+        self.aplicar_reinicio(aviso)
+
+    def aplicar_reinicio(self, aviso, origen=None):
+        """Aplica un reinicio firmado (propio o recibido) y lo difunde."""
+        if not self._reinicio_valido(aviso):
+            return False
+        with self.candado:
+            if self.reinicio and aviso["marca"] <= self.reinicio["marca"]:
+                return False                      # ya lo aplicamos (o es más viejo)
+            self.reinicio = {k: aviso[k] for k in ("marca", "firmante", "firma")}
+            self.cadena = Cadena(self.contexto)
+            self.cadena.desde = aviso["marca"]
+            self.espera.clear()
+            self.propuestas.clear()
+            self.vistas.clear()
+            self.info_pares.clear()
+            try:
+                self.ruta_cadena.unlink(missing_ok=True)
+                guardar_json(self.ruta_reinicio, self.reinicio)
+            except OSError as error:
+                self.avisar(f"[ERROR] no se pudo actualizar el disco tras el reinicio: {error}")
+            self.avisar(f"[REINICIO DE DEMO] cadena de vuelta al génesis, pedido por "
+                        f"{nombre_de(self.contexto, aviso['firmante'])}")
+        self.red.difundir(dict(self.reinicio, tipo="reinicio"), excepto=origen)
+        return True
 
     def _recordar(self, ident):
         self.vistas[ident] = True
@@ -133,6 +206,8 @@ class Nodo:
                 # Los mismos controles valen para propuestas y transacciones completas.
                 if tx["t"] > time.time() + reglas.TOLERANCIA_RELOJ:
                     raise ValueError("La transacción viene del futuro")
+                if tx["t"] < self.cadena.desde:
+                    raise ValueError("La transacción es anterior al último reinicio de la demo")
                 if time.time() - tx["t"] > self.contexto["vigencia_tx"]:
                     raise ValueError("Transacción vencida")
                 if tx["nonce"] in self.cadena.estado()["nonces"].get(tx["emisor"], ()):
@@ -181,7 +256,7 @@ class Nodo:
         """Elige de la espera las transacciones que cumplen las reglas."""
         padre = self.cadena.bloque_punta()
         estado = copy.deepcopy(self.cadena.estado())
-        ahora = max(int(time.time()), padre["t"])
+        ahora = max(int(time.time()), padre["t"], self.cadena.desde)
         elegidas, descartadas = [], []
         orden = sorted(self.espera.items(), key=lambda par: (par[1]["t"], par[1]["nonce"], par[0]))
         for ident, tx in orden:
@@ -338,6 +413,8 @@ class Nodo:
 
     def _al_conectar(self, conexion, hola):
         """Al conectar con un par: ponerse al día y compartir lo pendiente."""
+        # Si el par ya vio un reinicio de demo más reciente, se aplica primero.
+        self.aplicar_reinicio(hola.get("reinicio"), origen=None)
         punta = hola.get("punta")
         self._anotar_par(conexion.nombre, hola.get("altura"), punta)
         with self.candado:
@@ -389,8 +466,20 @@ class Nodo:
             with self.candado:
                 tx = self.propuestas.get(ident) if isinstance(ident, str) else None
             conexion.enviar({"tipo": "propuesta", "tx": tx})
+        elif tipo == "reiniciar" and conexion.cliente:
+            # Sólo desde esta misma computadora (el panel local) y sólo en modo demo.
+            try:
+                if conexion.remoto not in ("127.0.0.1", "::1"):
+                    raise ValueError("El reinicio sólo se acepta desde esta computadora")
+                self.reiniciar_cadena()
+                conexion.enviar({"tipo": "resultado", "aceptada": True,
+                                 "motivo": "cadena reiniciada en toda la red de demostración"})
+            except ValueError as error:
+                conexion.enviar({"tipo": "resultado", "aceptada": False, "motivo": str(error)})
         elif conexion.cliente:
             conexion.enviar({"tipo": "error", "motivo": "mensaje no permitido a clientes"})
+        elif tipo == "reinicio":
+            self.aplicar_reinicio(mensaje, origen=conexion)
         elif tipo in ("inv", "punta"):
             h = mensaje.get("hash")
             self._anotar_par(conexion.nombre, mensaje.get("altura"), h)
@@ -504,6 +593,7 @@ class Nodo:
                 "pares_detalle": self._detalle_pares(),
                 "aislado": self.red.aislado,
                 "minado_automatico": self.minar_auto,
+                "modo_demo": self.contexto["modo_demo"],
                 "en_espera": len(self.espera),
                 "propuestas": [{"id": i, "tipo": tx["tipo"], "concesion": tx["concesion"],
                                 "datos": tx["datos"]} for i, tx in self.propuestas.items()],

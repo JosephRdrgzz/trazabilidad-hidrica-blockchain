@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import consola, llaves, panel, reporte, shamir, simulador, web
+from . import consola, llaves, minado, panel, reporte, shamir, simulador, web
 from .config import (ROLES, cargar_contexto, cargar_json, cargar_red, crear_contexto,
                      es_concesion, guardar_json)
 from .cripto import generar_llave
@@ -40,7 +40,18 @@ def _crear_llave(base, nombre, rol, concesion, contrasena):
     return ficha
 
 
-def _armar_genesis(base, bits, forzar=False):
+def _elegir_bits(bits, segundos):
+    """Si no se dio --bits, se calibra con la velocidad de esta computadora."""
+    if bits is not None:
+        return bits
+    velocidad = minado.medir_hashes_por_segundo()
+    elegidos = minado.bits_recomendados(velocidad, 3, segundos)
+    print(f"Dificultad calibrada: esta computadora hace ~{velocidad:,.0f} intentos/s; con 3 nodos "
+          f"y {elegidos} bits se espera un bloque cada ~{2 ** elegidos / (velocidad * 3):.0f} s.")
+    return elegidos
+
+
+def _armar_genesis(base, bits, forzar=False, demo=False):
     ruta = Path(base) / "config" / "genesis.json"
     if ruta.exists() and not forzar:
         raise ValueError(f"Ya existe {ruta}. Cambiarlo crea OTRA cadena; usa --forzar si es lo que quieres.")
@@ -48,8 +59,11 @@ def _armar_genesis(base, bits, forzar=False):
     if not fichas:
         raise ValueError("No hay llaves públicas en config/publicas/")
     genesis = {"red": "agua-v1", "creado": int(time.time()), "bits_dificultad": bits,
-               "intervalo_heartbeat": 30, "max_tx_bloque": 50, "vigencia_tx": 3600,
-               "autorizados": fichas}
+               "intervalo_heartbeat": 30, "max_tx_bloque": 50,
+               "vigencia_tx": 3600, "autorizados": fichas}
+    if demo:
+        genesis["red"] = "agua-demo"
+        genesis["modo_demo"] = True       # permite el botón «Reiniciar cadena»
     crear_contexto(genesis)             # valida antes de escribir
     guardar_json(ruta, genesis)
     return genesis
@@ -67,7 +81,7 @@ def cmd_llaves(a):
 
 
 def cmd_genesis(a):
-    genesis = _armar_genesis(a.dir, a.bits, a.forzar)
+    genesis = _armar_genesis(a.dir, _elegir_bits(a.bits, a.segundos), a.forzar, a.demo)
     print(f"Génesis creado con {len(genesis['autorizados'])} llaves autorizadas.")
     print(f"Identificador de la red: {crear_contexto(genesis)['id_red']}")
     print("Los tres nodos deben tener exactamente este archivo.")
@@ -84,7 +98,7 @@ def cmd_preparar_demo(a):
     _crear_llave(base, "auditor", "auditor", None, contrasena)
     for rol in simulador.SENSORES:
         _crear_llave(base, rol.replace("_", "-"), rol, CONCESION_DEMO, contrasena)
-    _armar_genesis(base, a.bits)
+    _armar_genesis(base, _elegir_bits(a.bits, a.segundos), demo=True)
     guardar_json(base / "config" / "red.json", {"nodos": {
         nombre: {"host": "127.0.0.1", "puerto": 6001 + i} for i, nombre in enumerate(NODOS_DEMO)}})
     print(f"Demo local lista en «{base}»: 9 keystores cifrados, génesis y red (puertos 6001–6003).")
@@ -267,14 +281,18 @@ def main(argumentos=None):
     s.set_defaults(funcion=cmd_llaves)
 
     s = sub.add_parser("genesis", parents=[comun], help="armar el génesis")
-    s.add_argument("--bits", type=int, default=24,
-                   help="dificultad del PoW en bits (24 ≈ 5 s por bloque con tres laptops)")
+    s.add_argument("--bits", type=int,
+                   help="dificultad del PoW en bits; si se omite se calibra con esta computadora")
+    s.add_argument("--segundos", type=float, default=4, help="segundos por bloque que se buscan")
+    s.add_argument("--demo", action="store_true",
+                   help="red de demostración: permite «reiniciar cadena» (no usar en la entrega real)")
     s.add_argument("--forzar", action="store_true")
     s.set_defaults(funcion=cmd_genesis)
 
     s = sub.add_parser("preparar-demo", help="demo de 3 nodos en una computadora")
     s.add_argument("--dir", default="demo_local")
-    s.add_argument("--bits", type=int, default=24)
+    s.add_argument("--bits", type=int, help="si se omite se calibra con esta computadora")
+    s.add_argument("--segundos", type=float, default=4)
     s.set_defaults(funcion=cmd_preparar_demo)
 
     s = sub.add_parser("nodo", parents=[comun], help="arrancar un nodo")

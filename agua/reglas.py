@@ -183,4 +183,5 @@ def resumen_concesion(concesion):
         "infracciones": concesion["infracciones"],
         "alertas": list(concesion["alertas"]),
         "ultimo_heartbeat": concesion["ultimo_heartbeat"],
+        "desconexion_reportada": concesion["desconexion_reportada"],
     }

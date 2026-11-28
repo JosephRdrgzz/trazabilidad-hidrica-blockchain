@@ -32,6 +32,7 @@ class Cadena:
         self.estados = {genesis["hash"]: reglas.estado_inicial()}
         self.avisos = {genesis["hash"]: []}              # hash -> avisos de ese bloque
         self.punta = genesis["hash"]
+        self.desde = 0      # (modo demo) hora del último reinicio: no valen bloques anteriores
 
     # ------------------------------------------------------------ consultas
 
@@ -97,6 +98,8 @@ class Cadena:
             raise ValueError("El bloque es más antiguo que su padre")
         if bloque["t"] > time.time() + reglas.TOLERANCIA_RELOJ:
             raise ValueError("El bloque viene del futuro")
+        if bloque["t"] < self.desde:
+            raise ValueError("El bloque es anterior al último reinicio de la demo")
 
         # Reglas del caso de uso sobre una COPIA del estado del padre.
         estado = self._estado_de(padre["hash"])

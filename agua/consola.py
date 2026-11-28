@@ -37,6 +37,7 @@ Verificación y demostración
   minar si|no                 activa o detiene el minado automático
   minar ahora                 mina un solo bloque
   aislar / reconectar         corta o restablece la red de este nodo (bifurcación)
+  reiniciar-cadena            (sólo red de demostración) todos los nodos vuelven al génesis
   ayuda, salir"""
 
 
@@ -156,6 +157,9 @@ class Consola:
                 nodo.minar_auto = a[0] == "si"
                 nodo.hay_trabajo.set()
             print(f"  Minado automático: {'sí' if nodo.minar_auto else 'no'}")
+        elif orden == "reiniciar-cadena":
+            nodo.reiniciar_cadena()
+            print("  Cadena reiniciada: todos los nodos conectados vuelven al bloque génesis.")
         elif orden == "aislar":
             nodo.red.aislar(True)
             print("  Nodo AISLADO: no envía ni recibe nada de los pares.")
