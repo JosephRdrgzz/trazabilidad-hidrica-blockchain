@@ -19,6 +19,9 @@ from . import bloques, cripto, reglas
 from .config import cargar_json, guardar_json
 
 
+ESTADOS_EN_MEMORIA = 30      # bloques recientes cuyo estado se conserva calculado
+
+
 class Cadena:
     def __init__(self, contexto):
         self.contexto = contexto
@@ -92,12 +95,10 @@ class Cadena:
             raise ValueError("El bloque viene del futuro")
 
         # Reglas del caso de uso sobre una COPIA del estado del padre.
-        estado = copy.deepcopy(self.estados[padre["hash"]])
+        estado = self._estado_de(padre["hash"])
         avisos = []
         for tx in bloque["txs"]:
-            if tx["t"] > bloque["t"] + bloques.TOLERANCIA_RELOJ:
-                raise ValueError("Transacción con fecha posterior a la del bloque")
-            reglas.aplicar_tx(estado, tx, self.contexto, avisos)
+            reglas.aplicar_tx(estado, tx, self.contexto, avisos, bloque["t"])
 
         self.bloques[bloque["hash"]] = bloque
         self.trabajo[bloque["hash"]] = self.trabajo[padre["hash"]] + bloques.trabajo(bloque)
@@ -113,8 +114,32 @@ class Cadena:
         nuevo, actual = self.trabajo[bloque["hash"]], self.trabajo[self.punta]
         if nuevo > actual or (nuevo == actual and bloque["hash"] < self.punta):
             self.punta = bloque["hash"]
+            self._olvidar_estados_viejos()
             return "punta"
         return "rama"
+
+    def _estado_de(self, hash_bloque):
+        """Copia del estado tras el bloque dado.
+
+        Sólo se guardan en memoria los estados recientes; uno más viejo se
+        recalcula recorriendo los bloques desde el último estado guardado
+        (el del génesis nunca se borra).
+        """
+        camino = []
+        actual = hash_bloque
+        while actual not in self.estados:
+            camino.append(self.bloques[actual])
+            actual = self.bloques[actual]["hash_anterior"]
+        estado = copy.deepcopy(self.estados[actual])
+        for bloque in reversed(camino):
+            for tx in bloque["txs"]:
+                reglas.aplicar_tx(estado, tx, self.contexto, [], bloque["t"])
+        return estado
+
+    def _olvidar_estados_viejos(self):
+        limite = self.altura() - ESTADOS_EN_MEMORIA
+        for h in [h for h in self.estados if 0 < self.bloques[h]["idx"] < limite]:
+            del self.estados[h]
 
     # ------------------------------------------------------------ sincronización
 

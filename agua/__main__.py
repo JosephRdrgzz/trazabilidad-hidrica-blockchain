@@ -47,7 +47,8 @@ def _armar_genesis(base, bits, forzar=False):
     if not fichas:
         raise ValueError("No hay llaves públicas en config/publicas/")
     genesis = {"red": "agua-v1", "creado": int(time.time()), "bits_dificultad": bits,
-               "intervalo_heartbeat": 30, "max_tx_bloque": 50, "autorizados": fichas}
+               "intervalo_heartbeat": 30, "max_tx_bloque": 50, "vigencia_tx": 3600,
+               "autorizados": fichas}
     crear_contexto(genesis)             # valida antes de escribir
     guardar_json(ruta, genesis)
     return genesis
@@ -203,13 +204,14 @@ def main(argumentos=None):
     s.set_defaults(funcion=cmd_llaves)
 
     s = sub.add_parser("genesis", parents=[comun], help="armar el génesis")
-    s.add_argument("--bits", type=int, default=20, help="dificultad del PoW en bits")
+    s.add_argument("--bits", type=int, default=24,
+                   help="dificultad del PoW en bits (24 ≈ 5 s por bloque con tres laptops)")
     s.add_argument("--forzar", action="store_true")
     s.set_defaults(funcion=cmd_genesis)
 
     s = sub.add_parser("preparar-demo", help="demo de 3 nodos en una computadora")
     s.add_argument("--dir", default="demo_local")
-    s.add_argument("--bits", type=int, default=20)
+    s.add_argument("--bits", type=int, default=24)
     s.set_defaults(funcion=cmd_preparar_demo)
 
     s = sub.add_parser("nodo", parents=[comun], help="arrancar un nodo")

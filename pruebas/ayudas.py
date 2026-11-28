@@ -27,7 +27,7 @@ def crear_mundo(bits=8, intervalo_heartbeat=30):
         fichas.append({"nombre": rol, "rol": rol, "publica": cripto.publica_hex(llaves[rol]),
                        "concesion": CONCESION})
     genesis = {"red": "agua-pruebas", "creado": int(time.time()) - 10, "bits_dificultad": bits,
-               "intervalo_heartbeat": intervalo_heartbeat, "max_tx_bloque": 50,
+               "intervalo_heartbeat": intervalo_heartbeat, "max_tx_bloque": 50, "vigencia_tx": 3600,
                "autorizados": fichas}
     return crear_contexto(genesis), llaves
 

@@ -82,7 +82,7 @@ def verificar(reporte, contexto, contra_cadena=None):
                     local = contra_cadena.bloques.get(encabezado["hash"])
                     if local is None or local not in contra_cadena.principal():
                         raise ValueError("su bloque no está en la cadena principal de este nodo")
-                reglas.aplicar_tx(estado, tx, contexto, [])
+                reglas.aplicar_tx(estado, tx, contexto, [], encabezado["t"])
                 if tx["tipo"] == "AnclarDocumento":
                     documentos.append(tx["datos"]["sha256"])
             except ValueError as error:

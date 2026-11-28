@@ -12,6 +12,7 @@ import re
 import time
 
 from . import cripto
+from .reglas import TOLERANCIA_RELOJ      # segundos que un reloj puede ir adelantado
 
 # Quién puede emitir cada tipo de transacción (capa de «políticas» del curso:
 # una firma válida no basta, la llave debe tener permiso para ESE tipo).
@@ -36,7 +37,6 @@ CAMPOS_TX = {"red", "tipo", "concesion", "emisor", "nonce", "t", "datos", "firma
 CAMPOS_BLOQUE = {"idx", "t", "hash_anterior", "raiz_merkle", "objetivo", "nonce",
                  "minero", "firma", "hash", "txs"}
 ENTERO_MAXIMO = 2 ** 53
-TOLERANCIA_RELOJ = 120          # segundos que un reloj puede ir adelantado
 
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _HEX66 = re.compile(r"[0-9a-f]{66}\Z")

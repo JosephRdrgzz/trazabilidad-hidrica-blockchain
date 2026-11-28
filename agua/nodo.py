@@ -125,8 +125,10 @@ class Nodo:
                     if origen is None or origen.cliente:
                         self.avisar(f"[RECHAZADA] transacción repetida {ident[:10]}… (ya se recibió)")
                     return False, "Transacción repetida: ya se había recibido"
-                if tx["nonce"] <= self.cadena.estado()["nonces"].get(tx["emisor"], -1):
+                if tx["nonce"] in self.cadena.estado()["nonces"].get(tx["emisor"], ()):
                     raise ValueError("Nonce ya usado: transacción repetida")
+                if time.time() - tx["t"] > self.contexto["vigencia_tx"]:
+                    raise ValueError("Transacción vencida")
                 if len(self.espera) >= MAX_ESPERA:
                     raise ValueError("Demasiadas transacciones en espera")
             except ValueError as error:
@@ -161,11 +163,9 @@ class Nodo:
         for ident, tx in orden:
             if len(elegidas) >= self.contexto["max_tx_bloque"]:
                 break
-            if tx["t"] > ahora + bloques.TOLERANCIA_RELOJ:
-                continue
             prueba = copy.deepcopy(estado)
             try:
-                reglas.aplicar_tx(prueba, tx, self.contexto, [])
+                reglas.aplicar_tx(prueba, tx, self.contexto, [], ahora)
             except ValueError as error:
                 descartadas.append((ident, tx, str(error)))
                 continue
@@ -303,6 +303,14 @@ class Nodo:
             time.sleep(SEGUNDOS_ANUNCIO)
             self.red.difundir({"tipo": "punta", "hash": self.cadena.punta})
             self._vigilar_heartbeat()
+            self._olvidar_propuestas_vencidas()
+
+    def _olvidar_propuestas_vencidas(self):
+        limite = time.time() - self.contexto["vigencia_tx"]
+        with self.candado:
+            for ident in [i for i, tx in self.propuestas.items() if tx["t"] < limite]:
+                tx = self.propuestas.pop(ident)
+                self.avisar(f"[propuesta] {tx['tipo']} {ident[:10]} venció sin la firma del Auditor")
 
     def _al_mensaje(self, conexion, mensaje):
         tipo = mensaje.get("tipo")

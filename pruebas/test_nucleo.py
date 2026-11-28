@@ -147,7 +147,7 @@ class PruebasReglas(unittest.TestCase):
             t_ = tx_cuota(self.ctx, self.ll, self.reloj, datos["cuota_m3"])
         else:
             t_ = tx(self.ctx, self.ll, self.reloj, tipo, datos, rol, t)
-        reglas.aplicar_tx(self.estado, t_, self.ctx, self.avisos)
+        reglas.aplicar_tx(self.estado, t_, self.ctx, self.avisos, t_["t"])
         return t_
 
     def concesion(self):
@@ -190,14 +190,14 @@ class PruebasReglas(unittest.TestCase):
         suspender = bloques.cofirmar_tx(
             tx(self.ctx, self.ll, self.reloj, "Suspender", {"motivo": "revisión"}, "autoridad"),
             self.ll["auditor"])
-        reglas.aplicar_tx(self.estado, suspender, self.ctx, self.avisos)
+        reglas.aplicar_tx(self.estado, suspender, self.ctx, self.avisos, suspender["t"])
         self.assertEqual(self.nombre(), "SUSPENDIDA")
         self.aplicar("ValvulaAbierta", {"apertura": 10}, "sensor_valvula")
         self.assertEqual(self.concesion()["infracciones"], 1)
         reactivar = bloques.cofirmar_tx(
             tx(self.ctx, self.ll, self.reloj, "Reactivar", {"motivo": "resuelto"}, "autoridad"),
             self.ll["auditor"])
-        reglas.aplicar_tx(self.estado, reactivar, self.ctx, self.avisos)
+        reglas.aplicar_tx(self.estado, reactivar, self.ctx, self.avisos, reactivar["t"])
         self.assertEqual(self.nombre(), "EXTRAYENDO")
 
     def test_desconexion_solo_si_falta_el_heartbeat(self):
@@ -220,7 +220,28 @@ class PruebasReglas(unittest.TestCase):
         self.aplicar("AsignarCuota", {"cuota_m3": 100}, "autoridad")
         t_ = self.aplicar("ValvulaAbierta", {"apertura": 10}, "sensor_valvula")
         with self.assertRaisesRegex(ValueError, "repetida"):
-            reglas.aplicar_tx(self.estado, t_, self.ctx, self.avisos)
+            reglas.aplicar_tx(self.estado, t_, self.ctx, self.avisos, t_["t"])
+
+    def test_propuesta_antigua_entra_despues_de_una_mas_nueva(self):
+        # La Autoridad propone suspender (nonce menor) y, mientras espera la
+        # cofirma, emite otra transacción (nonce mayor). Ambas deben valer.
+        self.aplicar("AsignarCuota", {"cuota_m3": 100}, "autoridad")
+        propuesta = tx(self.ctx, self.ll, self.reloj, "Suspender", {"motivo": "x"}, "autoridad")
+        self.aplicar("AnclarDocumento", {"nombre": "a.pdf", "sha256": "ab" * 32}, "autoridad")
+        cofirmada = bloques.cofirmar_tx(propuesta, self.ll["auditor"])
+        reglas.aplicar_tx(self.estado, cofirmada, self.ctx, self.avisos, cofirmada["t"])
+        self.assertEqual(self.nombre(), "SUSPENDIDA")
+        with self.assertRaisesRegex(ValueError, "repetida"):
+            reglas.aplicar_tx(self.estado, cofirmada, self.ctx, self.avisos, cofirmada["t"])
+
+    def test_transaccion_vencida_o_del_futuro(self):
+        self.aplicar("AsignarCuota", {"cuota_m3": 100}, "autoridad")
+        vieja = tx(self.ctx, self.ll, self.reloj, "ValvulaAbierta", {"apertura": 9}, "sensor_valvula")
+        with self.assertRaisesRegex(ValueError, "vencida"):
+            reglas.aplicar_tx(self.estado, vieja, self.ctx, self.avisos, vieja["t"] + 3601)
+        with self.assertRaisesRegex(ValueError, "posterior"):
+            reglas.aplicar_tx(self.estado, vieja, self.ctx, self.avisos, vieja["t"] - 500)
+        reglas.aplicar_tx(self.estado, vieja, self.ctx, self.avisos, vieja["t"] + 3600)
 
 
 class PruebasCadena(unittest.TestCase):
@@ -359,6 +380,19 @@ class PruebasCadena(unittest.TestCase):
             for bloque in lote:
                 atrasada.agregar(bloque)
         self.assertEqual(atrasada.altura(), 31)
+
+    def test_estado_viejo_se_recalcula_para_una_rama_profunda(self):
+        from agua import cadena as modulo
+        comun = self.sembrar()
+        for i in range(modulo.ESTADOS_EN_MEMORIA + 5):
+            self.cadena.agregar(self.bloque([tx(self.ctx, self.ll, self.reloj, "Heartbeat",
+                                                {"energia": True}, "sensor_energia")]))
+        self.assertNotIn(comun["hash"], self.cadena.estados)        # ya no está en memoria
+        reloj_b = Reloj(); reloj_b.nonce = 5000
+        rama = self.bloque([tx(self.ctx, self.ll, reloj_b, "ConsumoRegistrado",
+                               {"litros": 1_000, "lpm": 1}, "sensor_caudal")], padre=comun)
+        self.assertEqual(self.cadena.agregar(rama), "rama")
+        self.assertEqual(self.cadena.estados[rama["hash"]]["concesiones"][CONCESION]["saldo_l"], 99_000)
 
 
 if __name__ == "__main__":

@@ -40,6 +40,9 @@ def crear_contexto(genesis):
         intervalo = genesis["intervalo_heartbeat"]
         maximo = genesis["max_tx_bloque"]
         lista = genesis["autorizados"]
+        vigencia = genesis["vigencia_tx"]
+        if type(vigencia) is not int or vigencia < 60:
+            raise ValueError("vigencia_tx inválida (mínimo 60 segundos)")
         if type(bits) is not int or not 1 <= bits <= 40:
             raise ValueError("bits_dificultad debe estar entre 1 y 40")
         if type(intervalo) is not int or intervalo < 1:
@@ -66,6 +69,7 @@ def crear_contexto(genesis):
         "autorizados": autorizados,
         "intervalo_heartbeat": intervalo,
         "max_tx_bloque": maximo,
+        "vigencia_tx": vigencia,
     }
 
 

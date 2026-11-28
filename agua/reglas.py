@@ -14,6 +14,8 @@ Cómo leerlo:
     se registran, porque justamente deben quedar escritos.
 """
 
+TOLERANCIA_RELOJ = 120          # segundos que un reloj puede ir adelantado
+
 ESTADOS = ("EN_REGLA_CERRADA", "EXTRAYENDO", "CUOTA_AGOTADA",
            "ALERTA_INTEGRIDAD", "SUSPENDIDA")
 
@@ -50,14 +52,24 @@ def _alerta(concesion, avisos, tx, texto):
     _aviso(avisos, tx, "ALERTA", texto)
 
 
-def aplicar_tx(estado, tx, contexto, avisos):
+def aplicar_tx(estado, tx, contexto, avisos, t_bloque):
     """Aplica una transacción YA verificada (firmas y permisos) al estado.
 
     Modifica `estado` y agrega a `avisos` lo que deba mostrarse.
+    `t_bloque` es el sello de tiempo del bloque que la contiene.
+
+    Anti-repetición: cada emisor no puede usar dos veces el mismo nonce. No se
+    exige orden (una propuesta puede esperar la firma del Auditor mientras la
+    Autoridad hace otras cosas), pero una transacción sólo vale durante
+    `vigencia_tx` segundos: nadie puede guardarla y soltarla mucho después.
     """
     emisor = tx["emisor"]
-    if tx["nonce"] <= estado["nonces"].get(emisor, -1):
+    if tx["nonce"] in estado["nonces"].get(emisor, ()):
         raise ValueError("Nonce ya usado: transacción repetida")
+    if tx["t"] > t_bloque + TOLERANCIA_RELOJ:
+        raise ValueError("Transacción con fecha posterior a la del bloque")
+    if t_bloque - tx["t"] > contexto["vigencia_tx"]:
+        raise ValueError("Transacción vencida (pasó su vigencia sin entrar a un bloque)")
     tipo, datos, ident = tx["tipo"], tx["datos"], tx["concesion"]
     concesiones = estado["concesiones"]
 
@@ -114,8 +126,9 @@ def aplicar_tx(estado, tx, contexto, avisos):
                 _infraccion(concesion, avisos, tx,
                             f"Extracción de {exceso} L por encima de la cuota")
             if saldo_previo > 0 and concesion["saldo_l"] == 0:
+                concesion["aviso_90"] = True
                 _aviso(avisos, tx, "AVISO", "Cuota agotada: saldo en 0 m³")
-            elif (not concesion["aviso_90"]
+            elif (saldo_previo > 0 and not concesion["aviso_90"]
                     and concesion["saldo_l"] * 10 <= concesion["cuota_l"]):
                 concesion["aviso_90"] = True
                 _aviso(avisos, tx, "AVISO", "Aviso preventivo: se consumió el 90 % de la cuota")
@@ -151,7 +164,7 @@ def aplicar_tx(estado, tx, contexto, avisos):
         else:
             raise ValueError(f"Tipo de transacción sin regla: {tipo}")
 
-    estado["nonces"][emisor] = tx["nonce"]
+    estado["nonces"].setdefault(emisor, set()).add(tx["nonce"])
 
 
 def resumen_concesion(concesion):

@@ -221,8 +221,8 @@ class PruebasSimulador(RedDePrueba):
         return self.nodos[nombre].cadena.estado()["concesiones"][CONCESION]
 
     def test_escenario_agotar_cuota_de_principio_a_fin(self):
-        self.asignar_cuota(500)
-        sim = self.simulador()
+        self.asignar_cuota(200)
+        sim = self.simulador(caudal_maximo_lpm=1000, minutos_por_tick=10)   # 10 m³ por paso
         sim.escenario("agotar-cuota")
         self.assertTrue(esperar(self.sin_pendientes))
         concesion = self.concesion()
@@ -231,6 +231,8 @@ class PruebasSimulador(RedDePrueba):
         avisos = " ".join(a["texto"] for a in self.nodos["joseph"].cadena.avisos_recientes(100))
         self.assertIn("90 %", avisos)
         self.assertIn("Cuota agotada", avisos)
+        # La lista va del más nuevo al más viejo: el aviso del 90 % ocurrió antes.
+        self.assertLess(avisos.index("Cuota agotada"), avisos.index("90 %"))
         self.assertIn("Apertura con la cuota agotada", avisos)
         # Agregado particular: el reporte verifica y detecta alteraciones.
         informe = reporte.generar(self.nodos["joseph"].cadena, CONCESION)
