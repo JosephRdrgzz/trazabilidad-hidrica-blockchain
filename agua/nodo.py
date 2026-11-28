@@ -422,24 +422,27 @@ class Nodo:
             return
         with self.candado:
             punta_previa = self.cadena.punta
-        nuevos = 0
         for bloque in lote:
-            resultado = self._aceptar_bloque(bloque, anunciar=False, de=conexion.nombre)
-            if resultado == "invalido":
+            if self._aceptar_bloque(bloque, anunciar=False, de=conexion.nombre) == "invalido":
                 self.avisar(f"[sincronización] {conexion.nombre} envió un bloque inválido; "
                             "se ignora el resto")
                 return
-            if resultado in ("punta", "rama"):
-                nuevos += 1
         with self.candado:
             punta, altura = self.cadena.punta, self.cadena.altura()
         if punta != punta_previa:
             self.avisar(f"[sincronización] al día con {conexion.nombre}: altura {altura}")
             self.red.difundir(self._anuncio("punta"), excepto=conexion)
-        # Se pide el siguiente lote a partir del último bloque recibido, y sólo
-        # si este lote aportó algo: así nunca se repite la misma petición.
+        # Si el lote vino lleno puede haber más: se pide lo que sigue al último
+        # bloque recibido. Cada petición avanza sobre la cadena del par, así
+        # que termina sola; no depende de si el lote traía bloques nuevos (una
+        # petición anterior pudo perderse al cerrarse una conexión duplicada).
+        # Nunca se repite la misma petición dos veces seguidas al mismo par.
         ultimo = lote[-1].get("hash") if isinstance(lote[-1], dict) else None
-        if len(lote) == LOTE_SINCRONIZACION and nuevos > 0 and isinstance(ultimo, str):
+        with self.candado:
+            conocido = isinstance(ultimo, str) and ultimo in self.cadena.bloques
+        if (len(lote) == LOTE_SINCRONIZACION and conocido
+                and ultimo != getattr(conexion, "ultimo_pedido", None)):
+            conexion.ultimo_pedido = ultimo
             self._pedir_cadena(conexion, desde=ultimo)
 
     # ------------------------------------------------------------ vigilancia
