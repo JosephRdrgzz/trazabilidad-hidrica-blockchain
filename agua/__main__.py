@@ -1,0 +1,252 @@
+"""Punto de entrada:  python -m agua <comando>
+
+  llaves crear NOMBRE --rol ROL   crea un keystore cifrado y publica su llave pública
+  genesis                         arma config/genesis.json con las llaves públicas
+  preparar-demo                   crea TODO para probar 3 nodos en una sola computadora
+  nodo --nombre N                 arranca un nodo (consola + página web)
+  simulador --nodo N              simulador de válvula y sensores
+  shamir repartir|verificar|recuperar   técnica adicional
+  verificar-reporte ARCHIVO       verifica un reporte sin tener la cadena
+
+Todos aceptan --dir CARPETA (por omisión, la carpeta actual).
+"""
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+from . import consola, llaves, reporte, shamir, simulador, web
+from .config import (ROLES, cargar_contexto, cargar_json, cargar_red, crear_contexto,
+                     guardar_json)
+from .cripto import generar_llave
+from .nodo import Nodo
+from .red import Cliente
+
+NODOS_DEMO = ("joseph", "vazquez", "pinto")
+CONCESION_DEMO = "CONC-001"
+
+
+def _crear_llave(base, nombre, rol, concesion, contrasena):
+    ruta = llaves.ruta_keystore(base, nombre)
+    if ruta.exists():
+        raise ValueError(f"Ya existe {ruta}; no se sobrescribe una llave")
+    publica = llaves.guardar_keystore(ruta, generar_llave(), contrasena, nombre, rol)
+    ficha = {"nombre": nombre, "rol": rol, "publica": publica}
+    if rol.startswith("sensor_"):
+        ficha["concesion"] = concesion
+    guardar_json(Path(base) / "config" / "publicas" / f"{nombre}.json", ficha)
+    return ficha
+
+
+def _armar_genesis(base, bits, forzar=False):
+    ruta = Path(base) / "config" / "genesis.json"
+    if ruta.exists() and not forzar:
+        raise ValueError(f"Ya existe {ruta}. Cambiarlo crea OTRA cadena; usa --forzar si es lo que quieres.")
+    fichas = [cargar_json(p) for p in sorted((Path(base) / "config" / "publicas").glob("*.json"))]
+    if not fichas:
+        raise ValueError("No hay llaves públicas en config/publicas/")
+    genesis = {"red": "agua-v1", "creado": int(time.time()), "bits_dificultad": bits,
+               "intervalo_heartbeat": 30, "max_tx_bloque": 50, "autorizados": fichas}
+    crear_contexto(genesis)             # valida antes de escribir
+    guardar_json(ruta, genesis)
+    return genesis
+
+
+def cmd_llaves(a):
+    if a.rol.startswith("sensor_") and not a.concesion:
+        raise ValueError("Los sensores necesitan --concesion")
+    contrasena = llaves.pedir_contrasena(f"Contraseña nueva para «{a.nombre}»: ", confirmar=True)
+    ficha = _crear_llave(a.dir, a.nombre, a.rol, a.concesion, contrasena)
+    print(f"Keystore cifrado: {llaves.ruta_keystore(a.dir, a.nombre)}  (NO se sube al repositorio)")
+    print(f"Llave pública:    config/publicas/{a.nombre}.json  (ésta SÍ se comparte)")
+    print(f"  {ficha['publica']}")
+
+
+def cmd_genesis(a):
+    genesis = _armar_genesis(a.dir, a.bits, a.forzar)
+    print(f"Génesis creado con {len(genesis['autorizados'])} llaves autorizadas.")
+    print(f"Identificador de la red: {crear_contexto(genesis)['id_red']}")
+    print("Los tres nodos deben tener exactamente este archivo.")
+
+
+def cmd_preparar_demo(a):
+    base = Path(a.dir)
+    if (base / "config" / "genesis.json").exists():
+        raise ValueError(f"{base} ya está preparada. Bórrala para empezar de cero.")
+    contrasena = llaves.pedir_contrasena("Contraseña para las llaves de la demo: ", confirmar=True)
+    for nombre in NODOS_DEMO:
+        _crear_llave(base, f"nodo-{nombre}", "nodo", None, contrasena)
+    _crear_llave(base, "autoridad", "autoridad", None, contrasena)
+    _crear_llave(base, "auditor", "auditor", None, contrasena)
+    for rol in simulador.SENSORES:
+        _crear_llave(base, rol.replace("_", "-"), rol, CONCESION_DEMO, contrasena)
+    _armar_genesis(base, a.bits)
+    guardar_json(base / "config" / "red.json", {"nodos": {
+        nombre: {"host": "127.0.0.1", "puerto": 6001 + i} for i, nombre in enumerate(NODOS_DEMO)}})
+    print(f"Demo local lista en «{base}»: 9 keystores cifrados, génesis y red (puertos 6001–6003).")
+    print("Abre tres terminales y en cada una:")
+    for nombre in NODOS_DEMO:
+        print(f"  python -m agua nodo --nombre {nombre} --dir {base}")
+    print(f"Y en una cuarta:  python -m agua simulador --nodo vazquez --dir {base}")
+
+
+def cmd_nodo(a):
+    contexto = cargar_contexto(a.dir)
+    red = cargar_red(a.dir)
+    if a.nombre not in red:
+        raise ValueError(f"«{a.nombre}» no está en config/red.json ({', '.join(red)})")
+    contrasena = llaves.pedir_contrasena(f"Contraseña del keystore «nodo-{a.nombre}»: ")
+    sk = llaves.abrir_keystore(llaves.ruta_keystore(a.dir, f"nodo-{a.nombre}"), contrasena)
+    nodo = Nodo(a.dir, a.nombre, sk, contexto, red)
+    nodo.iniciar()
+    puerto = red[a.nombre][1]
+    print(f"Nodo «{a.nombre}» escuchando en el puerto {puerto} (red {contexto['id_red'][:12]}…)")
+    if not a.sin_web:
+        try:
+            web.iniciar(nodo, puerto + 1000)
+            print(f"Página de estado: http://127.0.0.1:{puerto + 1000}")
+        except OSError as error:
+            print(f"No se pudo abrir la página de estado: {error}")
+    try:
+        if a.sin_consola:
+            while True:
+                time.sleep(3600)
+        else:
+            consola.ciclo(nodo, a.dir)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        nodo.detener()
+        print("Nodo detenido.")
+
+
+def cmd_simulador(a):
+    contexto = cargar_contexto(a.dir)
+    red = cargar_red(a.dir)
+    if a.nodo not in red:
+        raise ValueError(f"«{a.nodo}» no está en config/red.json")
+    contrasena = llaves.pedir_contrasena("Contraseña de los keystores de los sensores: ")
+    llaves_sensores = {
+        rol: llaves.abrir_keystore(llaves.ruta_keystore(a.dir, rol.replace("_", "-")), contrasena)
+        for rol in simulador.SENSORES}
+    try:
+        cliente = Cliente("127.0.0.1", red[a.nodo][1], contexto["id_red"], "simulador")
+    except OSError as error:
+        raise ValueError(f"No se pudo conectar con el nodo local «{a.nodo}»: {error}. "
+                         "¿Está encendido en esta computadora?") from None
+    sim = simulador.Simulador(contexto, cliente, llaves_sensores, a.concesion, a.semilla,
+                              segundos_por_tick=a.tick)
+    print(f"Simulador conectado al nodo «{a.nodo}». Concesión {a.concesion}, semilla {a.semilla}.")
+    try:
+        if a.escenario:
+            sim.escenario(a.escenario)
+        else:
+            simulador.consola(sim)
+    except ConnectionError as error:
+        raise ValueError(f"Se perdió la conexión con el nodo: {error}") from None
+    finally:
+        cliente.cerrar()
+
+
+def cmd_shamir(a):
+    if a.accion == "repartir":
+        contrasena = llaves.pedir_contrasena(f"Contraseña del keystore «{a.llave}»: ")
+        sk = llaves.abrir_keystore(llaves.ruta_keystore(a.dir, a.llave), contrasena)
+        claves = [llaves.pedir_contrasena(f"Contraseña del custodio de la parte {i} de {a.n}: ",
+                                          confirmar=True) for i in range(1, a.n + 1)]
+        rutas = shamir.repartir_llave(a.dir, a.llave, sk, claves, a.k)
+        print(f"Llave «{a.llave}» repartida: {a.k} de {a.n} partes la reconstruyen.")
+        for ruta in rutas:
+            print(f"  {ruta}")
+        print("Entrega cada archivo a un custodio distinto y bórralo de esta computadora.")
+    elif a.accion == "verificar":
+        for archivo in a.partes:
+            parte = shamir.abrir_parte(archivo, llaves.pedir_contrasena(f"Contraseña de {archivo}: "))
+            print(f"  {archivo}: parte {parte['x']} de {parte['n']} VÁLIDA (Feldman) para la llave "
+                  f"{parte['publica'][:16]}…")
+    elif a.accion == "recuperar":
+        abiertas = [shamir.abrir_parte(p, llaves.pedir_contrasena(f"Contraseña de {p}: "))
+                    for p in a.partes]
+        sk = shamir.recuperar_llave(abiertas)
+        ruta = llaves.ruta_keystore(a.dir, a.llave)
+        if ruta.exists():
+            raise ValueError(f"Ya existe {ruta}; muévelo antes de recuperar")
+        nueva = llaves.pedir_contrasena("Contraseña NUEVA para el keystore recuperado: ",
+                                        confirmar=True)
+        publica = llaves.guardar_keystore(ruta, sk, nueva, a.llave, abiertas[0].get("rol", a.llave))
+        print(f"Llave reconstruida con {len(abiertas)} partes; coincide con la pública {publica[:16]}…")
+        print(f"Keystore nuevo: {ruta}")
+
+
+def cmd_verificar_reporte(a):
+    contexto = cargar_contexto(a.dir)
+    problemas = reporte.verificar(cargar_json(a.archivo), contexto)
+    consola.imprimir_problemas(problemas, "El reporte verifica: firmas, pruebas de Merkle, "
+                               "bloques y resumen son correctos.")
+    if problemas:
+        sys.exit(1)
+
+
+def main(argumentos=None):
+    comun = argparse.ArgumentParser(add_help=False)
+    comun.add_argument("--dir", default=".", help="carpeta con config/, llaves/ y datos/")
+    p = argparse.ArgumentParser(prog="python -m agua", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="comando", required=True)
+
+    s = sub.add_parser("llaves", parents=[comun], help="crear un keystore")
+    s.add_argument("accion", choices=["crear"])
+    s.add_argument("nombre")
+    s.add_argument("--rol", required=True, choices=ROLES)
+    s.add_argument("--concesion")
+    s.set_defaults(funcion=cmd_llaves)
+
+    s = sub.add_parser("genesis", parents=[comun], help="armar el génesis")
+    s.add_argument("--bits", type=int, default=20, help="dificultad del PoW en bits")
+    s.add_argument("--forzar", action="store_true")
+    s.set_defaults(funcion=cmd_genesis)
+
+    s = sub.add_parser("preparar-demo", help="demo de 3 nodos en una computadora")
+    s.add_argument("--dir", default="demo_local")
+    s.add_argument("--bits", type=int, default=20)
+    s.set_defaults(funcion=cmd_preparar_demo)
+
+    s = sub.add_parser("nodo", parents=[comun], help="arrancar un nodo")
+    s.add_argument("--nombre", required=True)
+    s.add_argument("--sin-consola", action="store_true")
+    s.add_argument("--sin-web", action="store_true")
+    s.set_defaults(funcion=cmd_nodo)
+
+    s = sub.add_parser("simulador", parents=[comun], help="válvula y sensores")
+    s.add_argument("--nodo", required=True, help="nombre del nodo LOCAL al que se conecta")
+    s.add_argument("--concesion", default=CONCESION_DEMO)
+    s.add_argument("--escenario", choices=simulador.ESCENARIOS)
+    s.add_argument("--semilla", type=int, default=2026)
+    s.add_argument("--tick", type=float, default=2.0, help="segundos reales por paso")
+    s.set_defaults(funcion=cmd_simulador)
+
+    s = sub.add_parser("shamir", parents=[comun], help="repartir o recuperar una llave")
+    s.add_argument("accion", choices=["repartir", "verificar", "recuperar"])
+    s.add_argument("partes", nargs="*", help="archivos de partes")
+    s.add_argument("--llave", default="autoridad")
+    s.add_argument("--k", type=int, default=2)
+    s.add_argument("--n", type=int, default=3)
+    s.set_defaults(funcion=cmd_shamir)
+
+    s = sub.add_parser("verificar-reporte", parents=[comun], help="verificar un reporte")
+    s.add_argument("archivo")
+    s.set_defaults(funcion=cmd_verificar_reporte)
+
+    a = p.parse_args(argumentos)
+    try:
+        a.funcion(a)
+    except (ValueError, OSError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        print()
+
+
+if __name__ == "__main__":
+    main()

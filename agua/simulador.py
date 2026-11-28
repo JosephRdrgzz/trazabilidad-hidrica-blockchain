@@ -1,0 +1,301 @@
+"""Simulador de la válvula y sus cuatro sensores IoT.
+
+Qué responde: ¿de dónde salen las transacciones del sistema?
+
+Es la ÚNICA fuente de entradas, igual para los tres integrantes. Cada sensor
+es una identidad con su propia llave y firma lo que reporta:
+  1. sensor de válvula      -> ValvulaAbierta / ValvulaCerrada
+  2. caudalímetro           -> ConsumoRegistrado (litros)
+  3. anti-sabotaje          -> SabotajeDetectado (carcasa o magnético)
+  4. energía / heartbeat    -> Heartbeat periódico
+El simulador se conecta por TCP al nodo local y le entrega cada transacción.
+
+Tiempo simulado: cada «tick» (unos segundos reales) representa varios minutos
+de extracción, para que una cuota se pueda agotar durante la demostración.
+
+Aleatoriedad: las LECTURAS llevan un ruido de ±5 % generado con una semilla
+fija (así los escenarios se repiten igual). Eso no es criptografía: las llaves
+y las firmas nunca dependen de esa semilla.
+"""
+
+import random
+import threading
+import time
+
+from . import bloques, cripto
+
+SENSORES = ("sensor_valvula", "sensor_caudal", "sensor_sabotaje", "sensor_energia")
+TICKS_ENTRE_HEARTBEATS = 4
+ESCENARIOS = ("normal", "agotar-cuota", "sabotaje", "desconexion", "tx-alterada")
+
+
+class Simulador:
+    def __init__(self, contexto, cliente, llaves_sensores, concesion, semilla=2026,
+                 caudal_maximo_lpm=3000, minutos_por_tick=30, segundos_por_tick=2.0,
+                 avisar=print):
+        faltan = [rol for rol in SENSORES if rol not in llaves_sensores]
+        if faltan:
+            raise ValueError(f"Faltan llaves de sensores: {', '.join(faltan)}")
+        self.contexto = contexto
+        self.cliente = cliente
+        self.llaves = llaves_sensores
+        self.concesion = concesion
+        self.azar = random.Random(semilla)        # sólo para el ruido de las lecturas
+        self.caudal_maximo_lpm = caudal_maximo_lpm
+        self.minutos_por_tick = minutos_por_tick
+        self.segundos_por_tick = segundos_por_tick
+        self.avisar = avisar
+        self.candado = threading.Lock()
+        # Estado físico simulado
+        self.apertura = 0             # 0 a 100 %
+        self.energia = True
+        self.acumulado_l = 0
+        self.ticks = 0
+        self.ultimo_nonce = 0
+        self.tick_automatico = False
+        self.detenido = False
+
+    # ------------------------------------------------------------ envío
+
+    def _enviar_tx(self, tx, descripcion):
+        respuesta = self.cliente.pedir({"tipo": "tx", "tx": tx})
+        marca = "ok      " if respuesta.get("aceptada") else "RECHAZO "
+        self.avisar(f"  {marca} {descripcion} -> {respuesta.get('motivo')}")
+        return respuesta
+
+    def reportar(self, rol, tipo, datos):
+        """Un sensor firma una lectura y la entrega al nodo."""
+        with self.candado:
+            if not self.energia:
+                self.avisar(f"  (sin energía: {tipo} no se pudo reportar)")
+                return None
+            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
+            tx = bloques.crear_tx(self.contexto, tipo, self.concesion, datos,
+                                  self.llaves[rol], nonce=self.ultimo_nonce)
+            return self._enviar_tx(tx, f"{tipo} {datos if datos else ''}")
+
+    # ------------------------------------------------------------ acciones manuales
+
+    def abrir(self, porcentaje):
+        if not 1 <= porcentaje <= 100:
+            raise ValueError("La apertura va de 1 a 100")
+        self.apertura = porcentaje
+        return self.reportar("sensor_valvula", "ValvulaAbierta", {"apertura": porcentaje})
+
+    def cerrar(self):
+        self.apertura = 0
+        return self.reportar("sensor_valvula", "ValvulaCerrada", {})
+
+    def sabotaje(self, causa="carcasa"):
+        return self.reportar("sensor_sabotaje", "SabotajeDetectado", {"causa": causa})
+
+    def cortar_energia(self):
+        self.energia = False
+        self.avisar("  Energía cortada: los sensores dejan de reportar (ni heartbeat).")
+
+    def restaurar_energia(self):
+        self.energia = True
+        self.avisar("  Energía restaurada.")
+        return self.reportar("sensor_energia", "Heartbeat", {"energia": True})
+
+    def fuga(self, litros):
+        """Caudal medido con la válvula cerrada: inconsistencia entre sensores."""
+        return self.reportar("sensor_caudal", "ConsumoRegistrado",
+                             {"litros": litros, "lpm": litros // max(1, self.minutos_por_tick)})
+
+    # ------------------------------------------------------------ paso del tiempo
+
+    def tick(self):
+        """Avanza un paso de tiempo simulado."""
+        self.ticks += 1
+        if self.apertura > 0 and self.energia:
+            ruido = self.azar.uniform(0.95, 1.05)
+            lpm = int(self.caudal_maximo_lpm * self.apertura / 100 * ruido)
+            litros = max(1, lpm * self.minutos_por_tick)
+            self.acumulado_l += litros
+            self.reportar("sensor_caudal", "ConsumoRegistrado", {"litros": litros, "lpm": lpm})
+        if self.ticks % TICKS_ENTRE_HEARTBEATS == 0 and self.energia:
+            self.reportar("sensor_energia", "Heartbeat", {"energia": True})
+
+    def avanzar(self, ticks):
+        for _ in range(ticks):
+            self.tick()
+            time.sleep(self.segundos_por_tick)
+
+    def ciclo_automatico(self):
+        """Hilo del modo manual: el tiempo corre solo mientras se dan órdenes."""
+        while not self.detenido:
+            time.sleep(self.segundos_por_tick)
+            if self.tick_automatico and not self.detenido:
+                try:
+                    self.tick()
+                except ConnectionError as error:
+                    self.avisar(f"  Se perdió la conexión con el nodo: {error}")
+                    self.detenido = True
+
+    # ------------------------------------------------------------ consulta
+
+    def estado_concesion(self):
+        with self.candado:
+            respuesta = self.cliente.pedir({"tipo": "pedir_estado"})
+        return respuesta.get("estado", {}).get("concesiones", {}).get(self.concesion)
+
+    def mostrar_estado(self):
+        datos = self.estado_concesion()
+        fisico = (f"válvula {self.apertura} %, energía {'sí' if self.energia else 'NO'}, "
+                  f"extraído según el caudalímetro {self.acumulado_l / 1000:.1f} m³")
+        if datos is None:
+            self.avisar(f"  Físico: {fisico}\n  En la cadena: la concesión aún no tiene cuota asignada")
+        else:
+            self.avisar(f"  Físico: {fisico}\n  En la cadena: {datos['estado']}, saldo "
+                        f"{datos['saldo_m3']:.1f} de {datos['cuota_m3']:.0f} m³, "
+                        f"infracciones {datos['infracciones']}, alertas {len(datos['alertas'])}")
+
+    def _esperar_cuota(self):
+        if self.estado_concesion() is None:
+            raise ValueError("La concesión no tiene cuota. Primero la Autoridad debe "
+                             "ejecutar «asignar-cuota» y el Auditor «cofirmar».")
+
+    # ------------------------------------------------------------ escenarios
+
+    def escenario(self, nombre):
+        """Escenarios predefinidos y reproducibles (misma semilla, mismas lecturas)."""
+        if nombre not in ESCENARIOS:
+            raise ValueError(f"Escenarios disponibles: {', '.join(ESCENARIOS)}")
+        self.avisar(f"== Escenario «{nombre}» ==")
+        if nombre == "tx-alterada":
+            self._escenario_alterada()
+        else:
+            self._esperar_cuota()
+            if nombre == "normal":
+                self.abrir(50)
+                self.avanzar(5)
+                self.cerrar()
+                self.avanzar(1)
+            elif nombre == "agotar-cuota":
+                self.abrir(100)
+                for _ in range(120):
+                    self.avanzar(1)
+                    datos = self.estado_concesion()
+                    if datos and datos["saldo_m3"] == 0:
+                        break
+                self.avisar("  La cuota llegó a 0; la válvula sigue abierta dos pasos más:")
+                self.avanzar(2)
+                self.cerrar()
+                self.avanzar(1)
+                self.avisar("  Intento de reabrir con la cuota agotada:")
+                self.abrir(30)
+                self.avanzar(1)
+                self.cerrar()
+            elif nombre == "sabotaje":
+                self.abrir(40)
+                self.avanzar(2)
+                self.avisar("  Alguien acerca un imán al medidor:")
+                self.sabotaje("magnetico")
+                self.avanzar(1)
+                self.avisar("  Alguien abre la carcasa sellada:")
+                self.sabotaje("carcasa")
+                self.cerrar()
+            elif nombre == "desconexion":
+                self.abrir(40)
+                self.avanzar(2)
+                self.cortar_energia()
+                espera = self.contexto["intervalo_heartbeat"] + 15
+                self.avisar(f"  Se esperan {espera} s sin heartbeat (el nodo del Auditor, con "
+                            "«vigilar», debe reportar la desconexión)...")
+                time.sleep(espera)
+                self.restaurar_energia()
+                self.cerrar()
+        time.sleep(self.segundos_por_tick)
+        self.avisar("== Fin del escenario ==")
+        self.mostrar_estado()
+
+    def _escenario_alterada(self):
+        """Cuatro intentos que la cadena debe rechazar."""
+        with self.candado:
+            self.avisar("  1) Lectura alterada después de firmarla (100 000 L -> 1 L):")
+            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
+            tx = bloques.crear_tx(self.contexto, "ConsumoRegistrado", self.concesion,
+                                  {"litros": 100000, "lpm": 3000},
+                                  self.llaves["sensor_caudal"], nonce=self.ultimo_nonce)
+            tx["datos"] = {"litros": 1, "lpm": 3000}
+            self._enviar_tx(tx, "ConsumoRegistrado alterado")
+
+            self.avisar("  2) Sensor pirata: llave que no está en el génesis:")
+            intrusa = cripto.generar_llave()
+            tx = bloques.crear_tx(self.contexto, "ValvulaCerrada", self.concesion, {}, intrusa)
+            self._enviar_tx(tx, "ValvulaCerrada de un emisor desconocido")
+
+            self.avisar("  3) El caudalímetro intenta asignarse cuota (firma válida, sin permiso):")
+            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
+            tx = bloques.crear_tx(self.contexto, "AsignarCuota", self.concesion,
+                                  {"cuota_m3": 999999, "periodo": "trampa"},
+                                  self.llaves["sensor_caudal"], nonce=self.ultimo_nonce)
+            self._enviar_tx(tx, "AsignarCuota firmada por un sensor")
+
+            self.avisar("  4) Repetición: se envía dos veces el mismo heartbeat firmado:")
+            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
+            tx = bloques.crear_tx(self.contexto, "Heartbeat", self.concesion, {"energia": True},
+                                  self.llaves["sensor_energia"], nonce=self.ultimo_nonce)
+            self._enviar_tx(tx, "Heartbeat original")
+            self._enviar_tx(tx, "Heartbeat repetido")
+
+
+AYUDA = """Comandos del simulador:
+  abrir N            abre la válvula al N % (1 a 100)
+  cerrar             cierra la válvula
+  sabotaje [carcasa|magnetico]
+  cortar             corta la energía (deja de haber heartbeat)
+  restaurar          restaura la energía
+  fuga LITROS        caudal con la válvula cerrada (inconsistencia)
+  estado             estado físico y estado en la cadena
+  escenario NOMBRE   normal | agotar-cuota | sabotaje | desconexion | tx-alterada
+  ayuda, salir"""
+
+
+def consola(simulador):
+    """Modo manual: el tiempo corre solo y se dan órdenes por teclado."""
+    simulador.tick_automatico = True
+    threading.Thread(target=simulador.ciclo_automatico, daemon=True).start()
+    print(AYUDA)
+    while not simulador.detenido:
+        try:
+            partes = input("simulador> ").split()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if not partes:
+            continue
+        orden, argumentos = partes[0].lower(), partes[1:]
+        try:
+            if orden == "abrir":
+                simulador.abrir(int(argumentos[0]))
+            elif orden == "cerrar":
+                simulador.cerrar()
+            elif orden == "sabotaje":
+                simulador.sabotaje(argumentos[0] if argumentos else "carcasa")
+            elif orden == "cortar":
+                simulador.cortar_energia()
+            elif orden == "restaurar":
+                simulador.restaurar_energia()
+            elif orden == "fuga":
+                simulador.fuga(int(argumentos[0]))
+            elif orden == "estado":
+                simulador.mostrar_estado()
+            elif orden == "escenario":
+                simulador.tick_automatico = False
+                try:
+                    simulador.escenario(argumentos[0])
+                finally:
+                    simulador.tick_automatico = True
+            elif orden == "ayuda":
+                print(AYUDA)
+            elif orden == "salir":
+                break
+            else:
+                print("Comando desconocido. Escribe «ayuda».")
+        except (ValueError, IndexError) as error:
+            print(f"  No se pudo: {error if str(error) else 'falta un argumento'}")
+        except ConnectionError as error:
+            print(f"  Se perdió la conexión con el nodo: {error}")
+            break
+    simulador.detenido = True

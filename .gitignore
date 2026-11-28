@@ -1,0 +1,23 @@
+# Llaves privadas (cifradas) y partes de Shamir: NUNCA al repositorio
+llaves/
+*.keystore.json
+*.parte-*.json
+
+# Datos locales de cada nodo (cada quien tiene su copia de la cadena)
+datos/
+demo_local/
+
+# La red real se configura en cada computadora a partir de red.ejemplo.json
+config/red.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Sistema
+.DS_Store
+Thumbs.db
+*.tmp
+reporte*.json
