@@ -118,7 +118,7 @@ class PruebasPanel(RedDePrueba):
         return "\n".join(self.tablero.bitacora)
 
     def test_flujo_completo_con_botones(self):
-        codigo, mandos = pedir(self.url + "/")
+        codigo, mandos = pedir(self.url + "/clasico")          # versión sin JavaScript
         self.assertEqual(codigo, 200)
         for texto in ("Abrir válvula", "Proponer cuota", "Cortar energía", "Nonce repetido",
                       "Firma inválida", "iframe"):
@@ -211,3 +211,49 @@ class PruebasPanel(RedDePrueba):
         self.assertNotIn("Proponer cuota", pagina)
         solo_sensores.ejecutar("cuota", {"m3": "10"})
         self.assertIn("No se pudo", "\n".join(solo_sensores.bitacora))
+
+    def test_tablero_visual_y_sus_datos(self):
+        codigo, pagina = pedir(self.url + "/")
+        self.assertEqual(codigo, 200)
+        for texto in ("<svg id=\"planta\"", "CAUDALÍMETRO", "CAJA SELLADA", "Acercar un imán",
+                      self.tablero.codigo):
+            self.assertIn(texto, pagina)
+        self.assertNotIn("__CODIGO__", pagina)
+        self.assertNotIn("http://", pagina.replace("http://www.w3.org/2000/svg", ""))   # sin recursos externos
+        self.assertNotIn("https://", pagina)
+        self.asignar_cuota()
+
+        def ajax(accion, **campos):
+            codigo, cuerpo = pedir(self.url + "/accion", dict(
+                campos, accion=accion, codigo=self.tablero.codigo, desde="tablero"))
+            self.assertEqual((codigo, cuerpo), (200, "{}"))
+
+        ajax("abrir", apertura="70")
+        ajax("sabotaje", causa="magnetico")
+        ajax("sabotaje", causa="carcasa")
+        self.assertTrue(esperar(lambda: json.loads(pedir(self.url + "/api")[1])["fisico"]["lpm"] > 0))
+        datos = json.loads(pedir(self.url + "/api")[1])
+        fisico = datos["fisico"]
+        self.assertEqual(fisico["apertura"], 70)
+        self.assertTrue(fisico["carcasa_abierta"] and fisico["iman_cerca"] and fisico["energia"])
+        self.assertEqual(datos["mandos"], {"sensores": True, "autoridad": True, "auditor": True})
+        self.assertEqual(datos["cadena"]["nodo"], "vazquez")
+        quienes = [e["quien"] for e in datos["eventos"]]
+        self.assertIn("sensor_valvula", quienes)
+        self.assertIn("sensor_sabotaje", quienes)
+        self.assertTrue(all(e["aceptada"] for e in datos["eventos"]))
+        self.assertEqual([e["n"] for e in datos["eventos"]], sorted(e["n"] for e in datos["eventos"]))
+        # Una rechazada queda marcada con su motivo; reparar sólo arregla lo físico.
+        ajax("alterada", clase="emisor")
+        ajax("reparar")
+        ajax("cortar")
+        datos = json.loads(pedir(self.url + "/api")[1])
+        rechazada = datos["eventos"][-1]
+        self.assertEqual((rechazada["quien"], rechazada["aceptada"]), ("intruso", False))
+        self.assertIn("no autorizado", rechazada["motivo"])
+        self.assertFalse(datos["fisico"]["carcasa_abierta"] or datos["fisico"]["iman_cerca"])
+        self.assertFalse(datos["fisico"]["energia"])
+        self.assertEqual(datos["fisico"]["lpm"], 0)
+        self.assertTrue(esperar(lambda: len(self.concesion()["alertas"]) == 2))     # la cadena no olvida
+        sin_codigo, _ = pedir(self.url + "/accion", {"accion": "restaurar", "desde": "tablero"})
+        self.assertEqual(sin_codigo, 403)

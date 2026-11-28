@@ -28,21 +28,22 @@ from .config import nombre_de
 SEGUNDOS_RECARGA = 3
 BLOQUES_EN_PORTADA = 12
 
-COLORES = {"EN_REGLA_CERRADA": "#1b7f3b", "EXTRAYENDO": "#1565c0", "CUOTA_AGOTADA": "#b26a00",
-           "ALERTA_INTEGRIDAD": "#c62828", "SUSPENDIDA": "#4a148c"}
+COLORES = {"EN_REGLA_CERRADA": "#5fe08a", "EXTRAYENDO": "#39c6ff", "CUOTA_AGOTADA": "#ffb547",
+           "ALERTA_INTEGRIDAD": "#ff5d6c", "SUSPENDIDA": "#9b8cff"}
 
-ESTILO = """body{font-family:system-ui,sans-serif;margin:20px;background:#f4f6f8;color:#1c2733}
-h1{font-size:20px;margin:0 0 10px} h2{font-size:15px;margin:18px 0 6px}
-a{color:#1565c0;text-decoration:none} a:hover{text-decoration:underline}
-.caja{background:#fff;border:1px solid #d5dbe1;border-radius:8px;padding:12px;margin-bottom:10px;overflow-x:auto}
-.estado{display:inline-block;color:#fff;padding:3px 10px;border-radius:12px;font-weight:600}
-.barra{background:#e3e8ed;border-radius:6px;height:16px;overflow:hidden;margin:6px 0}
-.barra div{height:16px;background:#1565c0}
+ESTILO = """body{font-family:system-ui,sans-serif;margin:22px;background:#07090d;color:#e7ebf2}
+h1{font-size:20px;margin:0 0 12px} h2{font-size:14px;margin:18px 0 6px}
+a{color:#39c6ff;text-decoration:none} a:hover{text-decoration:underline}
+.caja{background:#0d1117;border:1px solid #1c2330;border-radius:14px;padding:13px 15px;margin-bottom:10px;overflow-x:auto}
+.estado{display:inline-block;color:#06080b;padding:3px 11px;border-radius:12px;font-weight:700}
+.barra{background:#161c27;border-radius:6px;height:14px;overflow:hidden;margin:6px 0}
+.barra div{height:14px;background:#39c6ff}
 table{border-collapse:collapse;width:100%;font-size:13px}
-td,th{border-bottom:1px solid #e3e8ed;padding:4px 8px;text-align:left;vertical-align:top}
-code{font-size:12px;word-break:break-all}
-.ok{color:#1b7f3b;font-weight:600} .mal,.ALERTA,.INFRACCION{color:#c62828;font-weight:600}
-.AVISO{color:#b26a00} .nota{color:#5b6875;font-size:12px}
+td,th{border-bottom:1px solid #1c2330;padding:5px 8px;text-align:left;vertical-align:top}
+th{color:#7d8798;font-weight:500}
+code{font-size:12px;word-break:break-all;color:#c9d3e2}
+.ok{color:#5fe08a;font-weight:600} .mal,.ALERTA,.INFRACCION{color:#ff5d6c;font-weight:600}
+.AVISO{color:#ffb547} .nota{color:#7d8798;font-size:12px}
 .fila{display:flex;gap:10px;flex-wrap:wrap} .fila>.caja{flex:1;min-width:300px}"""
 
 

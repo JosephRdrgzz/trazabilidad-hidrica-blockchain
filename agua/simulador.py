@@ -54,6 +54,12 @@ class Simulador:
         self.ultimo_nonce = 0
         self.tick_automatico = False
         self.detenido = False
+        # Lo que «se vería» en el equipo físico (lo usa el tablero visual)
+        self.lpm_actual = 0                 # caudal instantáneo
+        self.carcasa_abierta = False
+        self.iman_cerca = False
+        self.ultimo_latido = 0.0            # hora del último heartbeat emitido
+        self.al_enviar = None               # función(rol, tx, respuesta) opcional
 
     # ------------------------------------------------------------ envío
 
@@ -69,8 +75,13 @@ class Simulador:
             if not self.energia:
                 self.avisar(f"  (sin energía: {tipo} no se pudo reportar)")
                 return None
-            return self._enviar_tx(self._firmar(rol, tipo, datos),
-                                   f"{tipo} {datos if datos else ''}")
+            tx = self._firmar(rol, tipo, datos)
+            respuesta = self._enviar_tx(tx, f"{tipo} {datos if datos else ''}")
+            if tipo == "Heartbeat":
+                self.ultimo_latido = time.time()
+            if self.al_enviar is not None:
+                self.al_enviar(rol, tx, respuesta)
+            return respuesta
 
     def _firmar(self, rol, tipo, datos):
         """Transacción firmada por el sensor `rol`, con un nonce nuevo."""
@@ -88,13 +99,28 @@ class Simulador:
 
     def cerrar(self):
         self.apertura = 0
+        self.lpm_actual = 0
         return self.reportar("sensor_valvula", "ValvulaCerrada", {})
 
     def sabotaje(self, causa="carcasa"):
+        if causa == "carcasa":
+            self.carcasa_abierta = True
+        elif causa == "magnetico":
+            self.iman_cerca = True
         return self.reportar("sensor_sabotaje", "SabotajeDetectado", {"causa": causa})
+
+    def reparar(self):
+        """Vuelve a sellar la carcasa y retira el imán (sólo el equipo físico).
+
+        La alerta en la cadena NO se borra con esto: la quita la Autoridad.
+        """
+        self.carcasa_abierta = False
+        self.iman_cerca = False
+        self.avisar("  Equipo físico reparado: carcasa sellada y sin imán.")
 
     def cortar_energia(self):
         self.energia = False
+        self.lpm_actual = 0
         self.avisar("  Energía cortada: los sensores dejan de reportar (ni heartbeat).")
 
     def restaurar_energia(self):
@@ -116,6 +142,7 @@ class Simulador:
             ruido = self.azar.uniform(0.95, 1.05)
             lpm = int(self.caudal_maximo_lpm * self.apertura / 100 * ruido)
             litros = max(1, lpm * self.minutos_por_tick)
+            self.lpm_actual = lpm
             self.acumulado_l += litros
             self.reportar("sensor_caudal", "ConsumoRegistrado", {"litros": litros, "lpm": lpm})
         if self.ticks % TICKS_ENTRE_HEARTBEATS == 0 and self.energia:

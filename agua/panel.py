@@ -18,7 +18,11 @@ Seguridad: sólo escucha en 127.0.0.1 y cada formulario lleva un código
 secreto que cambia en cada arranque, para que otra página abierta en el
 navegador no pueda apretar los botones por nosotros.
 
-Sólo biblioteca estándar (http.server); sin JavaScript.
+Dos presentaciones de los mismos mandos:
+  /         tablero visual: la toma de agua dibujada (SVG) y animada con el
+            estado del simulador; usa JavaScript del navegador, sin librerías.
+  /clasico  la misma funcionalidad con formularios HTML, sin JavaScript.
+El servidor sólo usa la biblioteca estándar (http.server).
 """
 
 import collections
@@ -27,6 +31,7 @@ import secrets
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import bloques, cripto
@@ -37,8 +42,9 @@ from .web import COLORES, ESTILO, _e
 ESTILO_PANEL = ESTILO + """
 form{display:inline-block;margin:3px 6px 3px 0}
 input[type=number]{width:80px} input[type=text]{width:220px}
-button{padding:5px 10px;border:1px solid #9aa7b4;border-radius:6px;background:#eef2f6;cursor:pointer}
-button:hover{background:#dde5ee} button.rojo{background:#fdecea;border-color:#e0a09a}
+button{padding:6px 11px;border:1px solid #2b3545;border-radius:9px;background:#161c27;color:#e7ebf2;cursor:pointer}
+button:hover{background:#222b3a} button.rojo{background:#2a1418;border-color:#6b2b33;color:#ffb3ba}
+input{background:#0a0e14;color:#e7ebf2;border:1px solid #2b3545;border-radius:8px;padding:5px 7px}
 iframe{width:100%;height:560px;border:0}"""
 
 ALTERADAS = {
@@ -60,11 +66,15 @@ class Panel:
         self.sk_auditor = sk_auditor
         self.candado = threading.Lock()
         self.bitacora = collections.deque(maxlen=18)     # últimos resultados
+        self.eventos = collections.deque(maxlen=60)      # transacciones enviadas (para animarlas)
+        self.secuencia = 0
         self.codigo = secrets.token_urlsafe(16)          # contra peticiones de otras páginas
         self.ultimo_nonce = 0
         self.escenario_en_curso = None
+        self.url_explorador = ""                 # lo fija quien arranca el panel
         if simulador is not None:
             simulador.avisar = self.anotar
+            simulador.al_enviar = self.registrar_evento
             simulador.tick_automatico = True
             threading.Thread(target=simulador.ciclo_automatico, daemon=True).start()
 
@@ -73,13 +83,24 @@ class Panel:
     def anotar(self, texto):
         self.bitacora.appendleft(time.strftime("%H:%M:%S ") + texto.strip())
 
+    def registrar_evento(self, quien, tx, respuesta):
+        """Guarda cada transacción enviada y la respuesta del nodo."""
+        self.secuencia += 1
+        self.eventos.append({
+            "n": self.secuencia, "quien": quien, "tipo": tx.get("tipo", "?"),
+            "datos": tx.get("datos", {}), "t": time.time(),
+            "aceptada": bool(respuesta.get("aceptada")),
+            "motivo": str(respuesta.get("motivo", "")),
+        })
+
     def pedir(self, mensaje):
         with self.candado:
             return self.cliente.pedir(mensaje)
 
-    def entregar(self, tx, descripcion):
+    def entregar(self, tx, descripcion, quien="intruso"):
         """Entrega una transacción al nodo y anota su respuesta."""
         respuesta = self.pedir({"tipo": "tx", "tx": tx})
+        self.registrar_evento(quien, tx, respuesta)
         marca = "ok" if respuesta.get("aceptada") else "RECHAZO"
         self.anotar(f"{marca}  {descripcion} -> {respuesta.get('motivo')}")
         return respuesta
@@ -115,7 +136,7 @@ class Panel:
     def _ejecutar(self, accion, campos):
         sim = self.simulador
         if accion in ("abrir", "cerrar", "caudal", "sabotaje", "cortar", "restaurar",
-                      "escenario", "alterada"):
+                      "reparar", "escenario", "alterada"):
             if sim is None:
                 raise ValueError("Esta computadora no tiene las llaves de los sensores")
             if self.escenario_en_curso:
@@ -132,6 +153,8 @@ class Panel:
                 sim.cortar_energia()
             elif accion == "restaurar":
                 sim.restaurar_energia()
+            elif accion == "reparar":
+                sim.reparar()
             elif accion == "escenario":
                 self._lanzar_escenario(campos.get("nombre", ""))
             else:
@@ -147,7 +170,7 @@ class Panel:
                 tipo = "Suspender" if accion == "suspender" else "Reactivar"
                 motivo = campos.get("motivo", "").strip() or "sin motivo indicado"
                 tx = self._firmar_como(self.sk_autoridad, tipo, {"motivo": motivo[:200]})
-            self.entregar(tx, f"Autoridad propone {tx['tipo']} {tx['datos']}")
+            self.entregar(tx, f"Autoridad propone {tx['tipo']} {tx['datos']}", "autoridad")
         elif accion == "cofirmar":
             if self.sk_auditor is None:
                 raise ValueError("Esta computadora no tiene la llave del Auditor")
@@ -158,7 +181,7 @@ class Panel:
             # El Auditor firma lo que el nodo le muestra; el nodo ya verificó la
             # firma de la Autoridad antes de guardarla como propuesta.
             self.entregar(bloques.cofirmar_tx(propuesta, self.sk_auditor),
-                          f"Auditor cofirma {propuesta.get('tipo')}")
+                          f"Auditor cofirma {propuesta.get('tipo')}", "auditor")
         else:
             raise ValueError("Acción desconocida")
 
@@ -191,22 +214,56 @@ class Panel:
                 tx = sim._firmar("sensor_caudal", "ConsumoRegistrado", {"litros": 50000, "lpm": 1500})
                 firma = tx["firmas"][0]["firma"]
                 tx["firmas"][0]["firma"] = ("0" if firma[0] != "0" else "1") + firma[1:]
-                self.entregar(tx, "Consumo con la firma cambiada en un dígito")
+                self.entregar(tx, "Consumo con la firma cambiada en un dígito", "sensor_caudal")
             elif clase == "monto":
                 tx = sim._firmar("sensor_caudal", "ConsumoRegistrado", {"litros": 100000, "lpm": 3000})
                 tx["datos"] = {"litros": 1, "lpm": 3000}
-                self.entregar(tx, "Consumo firmado por 100 000 L y cambiado a 1 L")
+                self.entregar(tx, "Consumo firmado por 100 000 L y cambiado a 1 L", "sensor_caudal")
             elif clase == "emisor":
                 intrusa = cripto.generar_llave()
                 tx = bloques.crear_tx(self.contexto, "ValvulaCerrada", self.concesion, {}, intrusa)
                 self.entregar(tx, "ValvulaCerrada firmada con una llave que no está en el génesis")
             else:
                 primera = sim._firmar("sensor_energia", "Heartbeat", {"energia": True})
-                self.entregar(primera, "Heartbeat original")
+                self.entregar(primera, "Heartbeat original", "sensor_energia")
                 segunda = bloques.crear_tx(self.contexto, "Heartbeat", self.concesion,
                                            {"energia": True}, sim.llaves["sensor_energia"],
                                            nonce=primera["nonce"], t=primera["t"] + 1)
-                self.entregar(segunda, "Otro heartbeat con el MISMO nonce")
+                self.entregar(segunda, "Otro heartbeat con el MISMO nonce", "sensor_energia")
+
+    # ------------------------------------------------------------ datos en vivo
+
+    def datos(self):
+        """Todo lo que el tablero visual necesita, en un solo diccionario."""
+        sim = self.simulador
+        fisico = None
+        if sim is not None:
+            fisico = {
+                "apertura": sim.apertura, "energia": sim.energia, "lpm": sim.lpm_actual,
+                "lpm_maximo": sim.caudal_maximo_lpm, "acumulado_m3": sim.acumulado_l / 1000,
+                "carcasa_abierta": sim.carcasa_abierta, "iman_cerca": sim.iman_cerca,
+                "segundos_desde_latido": (round(time.time() - sim.ultimo_latido, 1)
+                                          if sim.ultimo_latido else None),
+                "escenario": self.escenario_en_curso,
+            }
+        try:
+            cadena = self.estado()
+        except ConnectionError:
+            cadena = None
+        return {
+            "concesion": self.concesion,
+            "mandos": {"sensores": sim is not None, "autoridad": self.sk_autoridad is not None,
+                       "auditor": self.sk_auditor is not None},
+            "fisico": fisico,
+            "cadena": cadena,
+            "eventos": list(self.eventos),
+            "explorador": self.url_explorador,
+        }
+
+    def pagina_tablero(self):
+        """Tablero visual (HTML + SVG + un poco de JavaScript del navegador)."""
+        plantilla = (Path(__file__).parent / "estatico" / "tablero.html").read_text(encoding="utf-8")
+        return plantilla.replace("__CODIGO__", self.codigo)
 
     # ------------------------------------------------------------ páginas
 
@@ -324,10 +381,10 @@ def iniciar(panel, puerto):
     anfitriones = (f"127.0.0.1:{puerto}", f"localhost:{puerto}")
 
     class Manejador(BaseHTTPRequestHandler):
-        def _responder(self, cuerpo):
+        def _responder(self, cuerpo, tipo="text/html; charset=utf-8"):
             datos = cuerpo.encode("utf-8")
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", tipo)
             self.send_header("Content-Length", str(len(datos)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -335,6 +392,11 @@ def iniciar(panel, puerto):
 
         def do_GET(self):
             if self.path == "/":
+                self._responder(panel.pagina_tablero())
+            elif self.path == "/api":
+                self._responder(json.dumps(panel.datos(), ensure_ascii=False),
+                                "application/json; charset=utf-8")
+            elif self.path == "/clasico":       # versión sin JavaScript
                 self._responder(panel.pagina())
             elif self.path == "/estado":
                 self._responder(panel.pagina_estado())
@@ -356,8 +418,11 @@ def iniciar(panel, puerto):
                 self.send_error(403, "Formulario no autorizado")
                 return
             panel.ejecutar(campos.get("accion", ""), campos)
+            if campos.get("desde") == "tablero":
+                self._responder("{}", "application/json")
+                return
             self.send_response(303)             # vuelve a la página de mandos
-            self.send_header("Location", "/")
+            self.send_header("Location", "/clasico")
             self.end_headers()
 
         def log_message(self, formato, *argumentos):
@@ -380,4 +445,6 @@ def crear(contexto, host, puerto_nodo, concesion, llaves_sensores, sk_autoridad,
                               llaves_sensores, concesion, semilla,
                               segundos_por_tick=segundos_por_tick)
     cliente = Cliente(host, puerto_nodo, contexto["id_red"], "panel")
-    return Panel(contexto, cliente, concesion, simulador, sk_autoridad, sk_auditor)
+    tablero = Panel(contexto, cliente, concesion, simulador, sk_autoridad, sk_auditor)
+    tablero.url_explorador = f"http://127.0.0.1:{puerto_nodo + 1000}"
+    return tablero

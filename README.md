@@ -64,7 +64,7 @@ Cuatro niveles, del más simple al más completo. Hagan los tres primeros cada q
 sh scripts/pruebas.sh
 ```
 
-Debe terminar con `Ran 81 tests` y `OK` (unos 40 segundos). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
+Debe terminar con `Ran 82 tests` y `OK` (unos 40 segundos). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
 
 Qué cubren: criptografía y Merkle, keystore, reglas de la concesión, bifurcaciones, tres nodos reales (réplica, nodo que regresa, bloque alterado), simulador, Shamir, las 21 regresiones de la auditoría y las dos pantallas.
 
@@ -77,7 +77,7 @@ scripts\instalar.bat
 scripts\pruebas.bat
 ```
 
-Mismo resultado esperado: `Ran 81 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
+Mismo resultado esperado: `Ran 82 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
 
 Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat` y el manejo de sockets en Windows se escribieron en macOS y este es su primer uso real.
 
@@ -95,10 +95,10 @@ Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat`
    - Exploradores: <http://127.0.0.1:7001>, <http://127.0.0.1:7002>, <http://127.0.0.1:7003>
    - Panel: <http://127.0.0.1:8002>
 
-3. En el **panel**: «Proponer cuota» (1000 m³). En el explorador no pasa nada todavía: falta la cofirma. Luego «Cofirmar (Auditor)». ✔ Aparece el bloque 1 y la concesión en `EN_REGLA_CERRADA`.
-4. «Abrir válvula» al 60 %. ✔ `EXTRAYENDO` y el saldo baja cada pocos segundos. «Cerrar válvula».
+3. En el **panel** (tablero con la toma de agua dibujada): «Proponer cuota» (1000 m³). En el explorador no pasa nada todavía: falta la cofirma. Luego «Cofirmar (Auditor)». ✔ Aparece el bloque 1 y la concesión en `EN_REGLA_CERRADA`.
+4. «Abrir válvula» al 60 %. ✔ En el dibujo gira el volante, corre el agua y gira el rotor; el estado pasa a `EXTRAYENDO` y el saldo baja cada pocos segundos. «Cerrar válvula».
 5. Los cuatro botones de **transacción alterada**. ✔ Cuatro líneas rojas `RECHAZO` con su motivo; el saldo no cambia.
-6. «Sabotaje: imán». ✔ `ALERTA_INTEGRIDAD` en los tres exploradores.
+6. «Acercar un imán» y «Abrir la carcasa». ✔ Se ven en el dibujo y aparece `ALERTA_INTEGRIDAD` en los tres exploradores. «Cortar energía»: los sensores se apagan y dejan de reportar aunque el agua siga corriendo.
 7. En cualquier explorador, entrar a un bloque. ✔ Seis comprobaciones y todas las firmas en verde.
 8. Comparar los tres exploradores. ✔ Misma altura y mismo último hash; en «Pares conectados», `misma cadena`.
 9. En la consola de un nodo: `verificar` (✔ archivo íntegro), `alterar-bloque 2`, `verificar` (✔ lista de problemas), `salir` y volver a arrancarlo (✔ `ARCHIVO LOCAL RECHAZADO` y se recupera de los pares).
@@ -297,7 +297,7 @@ Las acciones críticas (`asignar-cuota`, `suspender`, `reactivar`) necesitan **d
 ### Pantallas
 
 - **Explorador de bloques** (lo abre cada nodo): lista de bloques con hash, hash previo y nonce; detalle de cada bloque con sus comprobaciones; cada transacción con sus firmas y si son válidas; estado de las concesiones; pares con su altura. Se recarga sola cada 3 s. Sólo lectura.
-- **Panel de control** (`python -m agua panel --nodo N`): botones para los sensores, los escenarios, las acciones de Autoridad y Auditor, y cuatro botones de transacción alterada.
+- **Tablero / panel de control** (`python -m agua panel --nodo N`): la toma de agua dibujada y animada con el estado del simulador. Se ve la válvula girar y el agua correr, el rotor del caudalímetro, la carcasa abrirse o el imán acercarse, y el latido de la energía. Cada transacción viaja como un punto del sensor al nodo: verde si se acepta, rojo si se rechaza. Incluye los botones de sensores, escenarios, Autoridad, Auditor y las cuatro transacciones alteradas. En `/clasico` está la misma funcionalidad sin JavaScript.
 
 ### Simulador por teclado
 
@@ -339,7 +339,7 @@ Sólo necesita `config/genesis.json`.
 
 ```
 agua/        código (15 módulos, comentados en español)
-pruebas/     81 pruebas con unittest (21 de regresión de la auditoría, 10 de las pantallas)
+pruebas/     82 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas)
 config/      genesis.json, publicas/, red.ejemplo.json
 scripts/     instalar, arrancar_nodo, arrancar_panel, arrancar_simulador, demo_local, pruebas (.sh y .bat)
 llaves/      keystores cifrados            (no se sube)

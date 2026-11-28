@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tablero · trazabilidad hídrica</title>
+<!--
+  Tablero visual del panel. Todo va en este archivo: HTML, CSS, el dibujo SVG
+  de la planta y un poco de JavaScript del navegador (sin librerías ni
+  internet). Cada segundo pide /api al panel y redibuja:
+    - la planta: válvula, agua en la tubería, caudalímetro, caja sellada, energía;
+    - cada transacción firmada como un «paquete» que viaja del sensor al nodo
+      (verde si el nodo la acepta, rojo si la rechaza);
+    - el estado de la concesión según la cadena, los últimos bloques y los pares.
+  Los botones envían la misma petición que el panel clásico (/clasico).
+  Todo texto que viene de la cadena se escribe con textContent (nunca como HTML).
+-->
+<style>
+:root{--tinta:#07090d;--panel:#0d1117;--linea:#1c2330;--texto:#e7ebf2;--tenue:#7d8798;
+  --agua:#39c6ff;--agua2:#1672d6;--bien:#5fe08a;--aviso:#ffb547;--mal:#ff5d6c;--violeta:#9b8cff}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--tinta);color:var(--texto);
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+body{padding:22px 26px 60px;max-width:1480px;margin:0 auto}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.rotulo{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--tenue)}
+.panel{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012));
+  border:1px solid var(--linea);border-radius:18px;padding:16px 18px;
+  box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 30px 60px -30px rgba(0,0,0,.6)}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.logo{width:42px;height:42px;border-radius:12px;background:var(--agua);display:grid;place-items:center}
+h1{font-size:19px;margin:0;letter-spacing:-.01em}
+.sub{font-size:12px;color:var(--tenue)}
+.chips{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--linea);background:rgba(255,255,255,.04);border-radius:999px;
+  padding:6px 12px;font-size:12px}
+.punto{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bien);margin-right:6px}
+.punto.mal{background:var(--mal)}
+.rejilla{display:grid;gap:14px}
+.fila1{grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr)}
+.fila2{grid-template-columns:repeat(3,minmax(0,1fr))}
+.fila3{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+@media(max-width:1050px){.fila1,.fila2,.fila3{grid-template-columns:1fr}}
+.rejilla+.rejilla,.rejilla+.panel,.panel+.rejilla{margin-top:14px}
+svg text{font-family:ui-monospace,Menlo,Consolas,monospace}
+/* ---- planta ---- */
+#planta{width:100%;height:auto;display:block}
+.tubo{fill:#161c27;stroke:#2a3445;stroke-width:1.5}
+.agua{fill:var(--agua2)}
+.flujo{fill:none;stroke:var(--agua);stroke-width:9;stroke-linecap:round;stroke-dasharray:6 26;
+  animation:correr var(--dur,1.2s) linear infinite}
+@keyframes correr{to{stroke-dashoffset:-64}}
+.gira{transform-box:fill-box;transform-origin:center;animation:girar var(--dur,1s) linear infinite}
+@keyframes girar{to{transform:rotate(360deg)}}
+.suave{transition:all .7s ease}
+.volante{transform-box:fill-box;transform-origin:center;transition:transform .9s ease}
+.tapa{transform-box:fill-box;transform-origin:left bottom;transition:transform .6s ease}
+.late{animation:latir .9s ease}
+@keyframes latir{0%{transform:scale(1);opacity:1}35%{transform:scale(1.9);opacity:.55}100%{transform:scale(1);opacity:1}}
+.late,.ledS{transform-box:fill-box;transform-origin:center}
+.ondas path{animation:onda 1.4s ease-out infinite;opacity:0}
+.ondas path:nth-child(2){animation-delay:.35s}.ondas path:nth-child(3){animation-delay:.7s}
+@keyframes onda{0%{opacity:.9}100%{opacity:0;transform:translateX(-10px)}}
+.alarma{animation:parpadeo .8s steps(2) infinite}
+@keyframes parpadeo{50%{opacity:.25}}
+.ecg{fill:none;stroke:var(--bien);stroke-width:2;stroke-dasharray:160;animation:trazo 1.6s linear infinite}
+@keyframes trazo{from{stroke-dashoffset:160}to{stroke-dashoffset:-160}}
+.cable{stroke:#3a4658;stroke-width:1.5;fill:none;stroke-dasharray:3 4}
+.cable.vivo{stroke:#d9b64a;animation:correr 1.6s linear infinite}
+.etq{fill:var(--tenue);font-size:10px;letter-spacing:.12em}
+.val{fill:var(--texto);font-size:13px}
+.sensor rect{fill:#101622;stroke:#2c384b}
+.sensor text{font-size:9.5px;fill:#aab4c4}
+/* ---- lado derecho ---- */
+.estado{display:inline-block;padding:5px 14px;border-radius:999px;font-weight:700;font-size:13px;color:#06080b}
+.grande{font-size:40px;font-weight:650;letter-spacing:-.02em;line-height:1.05}
+.mini{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.mini div{border:1px solid var(--linea);border-radius:12px;padding:9px 11px}
+.mini b{font-size:20px}
+.alerta{color:var(--mal);font-size:12.5px;margin-top:6px}
+/* ---- mandos ---- */
+h2{font-size:13px;margin:0 0 10px;font-weight:600}
+button{font:inherit;font-size:12.5px;color:var(--texto);background:rgba(255,255,255,.06);
+  border:1px solid #2b3545;border-radius:10px;padding:7px 11px;cursor:pointer;margin:0 6px 6px 0}
+button:hover{background:rgba(255,255,255,.12)}
+button:active{transform:translateY(1px)}
+button.agua{background:var(--agua);color:#04121b;border-color:var(--agua);font-weight:600}
+button.rojo{border-color:#6b2b33;background:rgba(255,93,108,.12);color:#ffb3ba}
+button.rojo:hover{background:rgba(255,93,108,.22)}
+input[type=number],input[type=text]{font:inherit;font-size:12.5px;background:#0a0e14;color:var(--texto);
+  border:1px solid #2b3545;border-radius:9px;padding:7px 9px;width:92px;margin:0 6px 6px 0}
+input[type=text]{width:170px}
+input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
+.nota{font-size:11.5px;color:var(--tenue);line-height:1.45}
+.oculto{display:none!important}
+.propuesta{border:1px dashed #5a4a1e;background:rgba(255,181,71,.07);border-radius:12px;padding:9px 11px;
+  margin-bottom:8px;font-size:12.5px}
+/* ---- cadena ---- */
+#cadena{display:flex;gap:0;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+.bloque{flex:0 0 150px;border:1px solid var(--linea);border-radius:14px;padding:10px 12px;
+  background:#0b0f15;text-decoration:none;color:inherit;animation:entrar .6s ease}
+.bloque:hover{border-color:var(--agua)}
+.bloque b{font-size:18px}
+.eslabon{flex:0 0 26px;align-self:center;height:2px;background:linear-gradient(90deg,#2a3445,var(--agua))}
+@keyframes entrar{from{opacity:0;transform:translateY(10px) scale(.96)}to{opacity:1;transform:none}}
+/* ---- actividad ---- */
+#actividad{max-height:290px;overflow-y:auto;scrollbar-width:thin}
+.ev{display:grid;grid-template-columns:64px 118px 1fr;gap:8px;font-size:12px;padding:5px 0;
+  border-bottom:1px solid #141a24;animation:entrar .4s ease}
+.ev.no{color:#ffb3ba}
+.nodo{display:flex;align-items:center;gap:10px;border:1px solid var(--linea);border-radius:12px;
+  padding:9px 12px;margin-bottom:8px;font-size:13px}
+#aviso{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#3a1218;
+  border:1px solid var(--mal);color:#ffd2d6;padding:9px 16px;border-radius:12px;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 2.5C8 8 5.5 11.4 5.5 15a6.5 6.5 0 0013 0c0-3.6-2.5-7-6.5-12.5z" fill="#04121b"/></svg></div>
+  <div>
+    <h1>Trazabilidad hídrica · concesión <span id="t-concesion">…</span></h1>
+    <div class="sub mono">cada lectura es una transacción firmada · <a id="t-explorador" href="#" target="_blank" style="color:var(--agua)">abrir explorador de bloques</a> · <a href="/clasico" style="color:var(--tenue)">panel sin JavaScript</a></div>
+  </div>
+  <div class="chips mono">
+    <span class="chip"><span class="punto" id="t-vivo"></span>nodo <b id="t-nodo">…</b></span>
+    <span class="chip">altura <b id="t-altura">0</b></span>
+    <span class="chip">pares <b id="t-pares">0</b></span>
+    <span class="chip">en espera <b id="t-espera">0</b></span>
+  </div>
+</header>
+
+<div class="rejilla fila1">
+  <div class="panel">
+    <div class="rotulo">La toma de agua · lo que pasa físicamente (simulado)</div>
+    <svg id="planta" viewBox="0 0 960 400" role="img" aria-label="Diagrama de la toma de agua con sus cuatro sensores">
+      <defs>
+        <linearGradient id="g-suelo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a1611"/><stop offset="1" stop-color="#0c0a08"/></linearGradient>
+        <linearGradient id="g-agua" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#39c6ff"/><stop offset="1" stop-color="#1257b8"/></linearGradient>
+        <clipPath id="c-tanque"><rect x="842" y="118" width="86" height="142" rx="8"/></clipPath>
+      </defs>
+      <!-- suelo y acuífero -->
+      <rect x="0" y="268" width="960" height="132" fill="url(#g-suelo)"/>
+      <line x1="0" y1="268" x2="960" y2="268" stroke="#2c261d" stroke-width="2"/>
+      <ellipse cx="96" cy="346" rx="86" ry="34" fill="url(#g-agua)" opacity=".8"/>
+      <text x="96" y="392" text-anchor="middle" class="etq">ACUÍFERO</text>
+      <!-- pozo y bomba -->
+      <rect x="88" y="196" width="16" height="150" class="tubo"/><rect x="91" y="196" width="10" height="150" class="agua"/>
+      <rect x="58" y="158" width="76" height="44" rx="8" fill="#141b27" stroke="#2c384b"/>
+      <text x="96" y="185" text-anchor="middle" class="val">POZO</text>
+      <!-- tubería principal -->
+      <rect x="134" y="169" width="700" height="22" class="tubo"/>
+      <rect x="134" y="172" width="206" height="16" class="agua"/>
+      <rect id="agua-salida" x="400" y="172" width="434" height="16" class="agua suave" opacity="0"/>
+      <path id="flujo-a" class="flujo" d="M140 180 H338" opacity=".0"/>
+      <path id="flujo-b" class="flujo" d="M402 180 H832" opacity="0"/>
+      <!-- 1. válvula -->
+      <g id="g-valvula">
+        <rect x="340" y="158" width="60" height="44" rx="7" fill="#1a2231" stroke="#3a4a61" stroke-width="1.5"/>
+        <rect x="362" y="172" width="16" height="16" fill="var(--agua2)"/>
+        <rect id="compuerta" x="360" y="170" width="20" height="20" fill="#8793a6" class="suave"/>
+        <line x1="370" y1="158" x2="370" y2="118" stroke="#8793a6" stroke-width="4"/>
+        <g id="volante" class="volante">
+          <circle cx="370" cy="104" r="22" fill="none" stroke="var(--aviso)" stroke-width="4"/>
+          <line x1="348" y1="104" x2="392" y2="104" stroke="var(--aviso)" stroke-width="3"/>
+          <line x1="370" y1="82" x2="370" y2="126" stroke="var(--aviso)" stroke-width="3"/>
+          <circle cx="370" cy="104" r="4.5" fill="var(--aviso)"/>
+        </g>
+        <text x="370" y="226" text-anchor="middle" class="etq">VÁLVULA</text>
+        <text id="v-apertura" x="370" y="244" text-anchor="middle" class="val">CERRADA</text>
+      </g>
+      <g class="sensor" id="s-sensor_valvula"><rect x="302" y="38" width="136" height="26" rx="8"/>
+        <circle class="ledS" cx="316" cy="51" r="4" fill="var(--bien)"/><text x="326" y="55">1 · sensor de válvula</text></g>
+      <path class="cable" d="M370 64 V80"/>
+      <!-- 2. caudalímetro -->
+      <g id="g-caudal">
+        <circle cx="560" cy="180" r="34" fill="#121925" stroke="#3a4a61" stroke-width="2"/>
+        <g id="rotor"><g class="gira" id="rotor-giro">
+          <path d="M560 180 L560 152 A28 28 0 0 1 580 160 Z" fill="var(--agua)"/>
+          <path d="M560 180 L588 180 A28 28 0 0 1 580 200 Z" fill="var(--agua)" opacity=".8"/>
+          <path d="M560 180 L560 208 A28 28 0 0 1 540 200 Z" fill="var(--agua)"/>
+          <path d="M560 180 L532 180 A28 28 0 0 1 540 160 Z" fill="var(--agua)" opacity=".8"/>
+        </g></g>
+        <circle cx="560" cy="180" r="5" fill="#e7ebf2"/>
+        <rect x="506" y="84" width="108" height="50" rx="8" fill="#05080c" stroke="#2c384b"/>
+        <text id="v-lpm" x="560" y="106" text-anchor="middle" style="font-size:16px;fill:var(--bien)">0 L/min</text>
+        <text id="v-total" x="560" y="124" text-anchor="middle" style="font-size:10.5px;fill:#8fd6a8">0.0 m³ medidos</text>
+        <text x="560" y="238" text-anchor="middle" class="etq">CAUDALÍMETRO</text>
+      </g>
+      <g class="sensor" id="s-sensor_caudal"><rect x="640" y="56" width="118" height="26" rx="8"/>
+        <circle class="ledS" cx="654" cy="69" r="4" fill="var(--bien)"/><text x="664" y="73">2 · caudalímetro</text></g>
+      <path class="cable" d="M640 69 H630"/>
+      <!-- 3. caja sellada anti-sabotaje -->
+      <rect id="caja" x="490" y="70" width="140" height="150" rx="10" fill="none" stroke="#3f7d5a" stroke-width="2" stroke-dasharray="6 5" class="suave"/>
+      <rect id="tapa" class="tapa" x="490" y="60" width="140" height="10" rx="4" fill="#3f7d5a"/>
+      <text id="v-caja" x="560" y="258" text-anchor="middle" class="etq" style="fill:#5fae80">CAJA SELLADA</text>
+      <g id="iman" class="suave" opacity="0">
+        <path d="M652 152 v26 a16 16 0 0 0 32 0 v-26" fill="none" stroke="#ff5d6c" stroke-width="10"/>
+        <rect x="647" y="146" width="10" height="10" fill="#e7ebf2"/><rect x="679" y="146" width="10" height="10" fill="#e7ebf2"/>
+        <g class="ondas" fill="none" stroke="#ff5d6c" stroke-width="2"><path d="M640 160 q-10 12 0 24"/><path d="M632 154 q-14 18 0 36"/><path d="M624 148 q-18 24 0 48"/></g>
+        <text x="668" y="220" text-anchor="middle" style="font-size:9.5px;fill:#ff8f9a">IMÁN</text>
+      </g>
+      <g class="sensor" id="s-sensor_sabotaje"><rect x="640" y="92" width="118" height="26" rx="8"/>
+        <circle class="ledS" cx="654" cy="105" r="4" fill="var(--bien)"/><text x="664" y="109">3 · anti-sabotaje</text></g>
+      <path class="cable" d="M640 105 H630"/>
+      <!-- 4. energía y heartbeat -->
+      <g id="g-energia">
+        <rect x="694" y="288" width="150" height="66" rx="10" fill="#101622" stroke="#2c384b"/>
+        <path id="rayo" d="M716 300 l-10 20 h9 l-5 18 l16 -24 h-10 l6 -14 z" fill="var(--aviso)" class="suave"/>
+        <polyline id="ecg" class="ecg" points="738,326 752,326 758,312 766,340 774,318 780,326 800,326 806,314 812,336 818,326 834,326"/>
+        <text id="v-latido" x="769" y="348" text-anchor="middle" style="font-size:9.5px;fill:#8fd6a8">latido hace 0 s</text>
+      </g>
+      <g class="sensor" id="s-sensor_energia"><rect x="694" y="254" width="150" height="26" rx="8"/>
+        <circle class="ledS" cx="708" cy="267" r="4" fill="var(--bien)"/><text x="718" y="271">4 · energía / heartbeat</text></g>
+      <path class="cable vivo" id="cable-e1" d="M694 320 H470 V64 H438"/>
+      <path class="cable vivo" id="cable-e2" d="M769 254 V118"/>
+      <!-- planta de la empresa: lo extraído -->
+      <rect x="842" y="118" width="86" height="142" rx="8" fill="#0a0e14" stroke="#2c384b" stroke-width="2"/>
+      <g clip-path="url(#c-tanque)"><rect id="nivel" x="842" y="260" width="86" height="0" fill="url(#g-agua)" class="suave"/></g>
+      <rect x="834" y="169" width="10" height="22" class="tubo"/>
+      <text x="885" y="282" text-anchor="middle" class="etq">EMPRESA</text>
+      <text id="v-extraido" x="885" y="298" text-anchor="middle" class="val">0 %</text>
+      <text x="885" y="312" text-anchor="middle" style="font-size:9px;fill:var(--tenue)">de la cuota usada</text>
+      <!-- nodo: adonde viajan las transacciones -->
+      <g id="g-nodo">
+        <rect x="822" y="20" width="118" height="54" rx="12" fill="#0f1a12" stroke="#2f6a45" stroke-width="2" id="caja-nodo" class="suave"/>
+        <text x="881" y="42" text-anchor="middle" style="font-size:10px;fill:#8fd6a8;letter-spacing:.12em">NODO</text>
+        <text id="v-nodo" x="881" y="61" text-anchor="middle" class="val">…</text>
+      </g>
+      <!-- de dónde salen las transacciones que no son de sensores -->
+      <g class="sensor" id="s-autoridad"><rect x="20" y="20" width="104" height="26" rx="8"/><circle class="ledS" cx="34" cy="33" r="4" fill="var(--violeta)"/><text x="44" y="37">AUTORIDAD</text></g>
+      <g class="sensor" id="s-auditor"><rect x="134" y="20" width="92" height="26" rx="8"/><circle class="ledS" cx="148" cy="33" r="4" fill="var(--agua)"/><text x="158" y="37">AUDITOR</text></g>
+      <g class="sensor" id="s-intruso"><rect x="236" y="20" width="60" height="26" rx="8" style="stroke:#6b2b33"/><circle class="ledS" cx="250" cy="33" r="4" fill="var(--mal)"/><text x="260" y="37">???</text></g>
+      <text id="v-sinluz" x="480" y="300" text-anchor="middle" class="alarma" style="font-size:15px;fill:var(--mal);display:none">SIN ENERGÍA · los sensores no pueden reportar</text>
+      <g id="paquetes"></g>
+    </svg>
+    <div class="nota" id="t-leyenda">Cada círculo que viaja hacia el nodo es una transacción firmada por su sensor. Verde: el nodo la aceptó. Rojo: la rechazó.</div>
+  </div>
+
+  <div class="panel">
+    <div class="rotulo">Lo que quedó en la cadena</div>
+    <div style="margin:10px 0 6px"><span class="estado" id="t-estado" style="background:#55606f">SIN CUOTA</span></div>
+    <div class="grande"><span id="t-saldo">—</span> <span style="font-size:16px;color:var(--tenue)">m³ de saldo</span></div>
+    <div class="sub">de <span id="t-cuota">—</span> m³ autorizados <span id="t-periodo"></span></div>
+    <svg viewBox="0 0 300 18" style="width:100%;margin-top:10px"><rect x="0" y="4" width="300" height="10" rx="5" fill="#161c27"/>
+      <rect id="t-barra" x="0" y="4" width="0" height="10" rx="5" fill="var(--agua)" class="suave"/>
+      <line x1="30" y1="0" x2="30" y2="18" stroke="var(--aviso)" stroke-width="2"/></svg>
+    <div class="nota">la marca ámbar es el aviso preventivo (queda 10 %)</div>
+    <div class="mini">
+      <div><div class="rotulo">Válvula (cadena)</div><b id="t-valvula">0 %</b></div>
+      <div><div class="rotulo">Infracciones</div><b id="t-infracciones">0</b></div>
+    </div>
+    <div id="t-alertas"></div>
+    <div style="margin-top:14px"><div class="rotulo">Físico contra registrado</div>
+      <div class="nota" id="t-compara">—</div></div>
+  </div>
+</div>
+
+<div class="rejilla fila2">
+  <div class="panel" id="m-sensores">
+    <h2>Sensores de la Empresa</h2>
+    <div><input type="range" id="f-apertura" min="1" max="100" value="60"> <span class="mono" id="f-apertura-v">60 %</span></div>
+    <button class="agua" data-a="abrir" data-c="apertura">Abrir válvula</button>
+    <button data-a="cerrar">Cerrar válvula</button><br>
+    <input type="number" id="f-litros" value="5000" min="1"><button data-a="caudal" data-c="litros">Registrar caudal manual (L)</button>
+    <div class="nota" style="margin-bottom:8px">Con la válvula cerrada, los dos sensores se contradicen: alerta.</div>
+    <button class="rojo" data-a="sabotaje" data-x="causa=carcasa">Abrir la carcasa</button>
+    <button class="rojo" data-a="sabotaje" data-x="causa=magnetico">Acercar un imán</button>
+    <button data-a="reparar">Reparar equipo</button><br>
+    <button class="rojo" data-a="cortar">Cortar energía</button>
+    <button data-a="restaurar">Restaurar energía</button>
+    <h2 style="margin-top:12px">Escenarios automáticos</h2>
+    <button data-a="escenario" data-x="nombre=normal">normal</button>
+    <button data-a="escenario" data-x="nombre=agotar-cuota">agotar cuota</button>
+    <button data-a="escenario" data-x="nombre=sabotaje">sabotaje</button>
+    <button data-a="escenario" data-x="nombre=desconexion">desconexión</button>
+    <div class="nota" id="t-escenario"></div>
+  </div>
+  <div class="panel">
+    <div id="m-autoridad">
+      <h2>Autoridad</h2>
+      <input type="number" id="f-m3" value="1000" min="1"><button class="agua" data-a="cuota" data-c="m3">Proponer cuota (m³)</button><br>
+      <input type="text" id="f-motivo" placeholder="motivo"><button class="rojo" data-a="suspender" data-c="motivo">Suspender</button><button data-a="reactivar" data-c="motivo">Reactivar</button>
+      <div class="nota">Son propuestas: no valen hasta que el Auditor cofirma.</div>
+    </div>
+    <div class="nota oculto" id="n-autoridad">Esta computadora no tiene la llave de la Autoridad.</div>
+    <h2 style="margin-top:14px">Auditor · propuestas pendientes</h2>
+    <div id="t-propuestas"><span class="nota">Ninguna.</span></div>
+    <div class="nota oculto" id="n-auditor">Esta computadora no tiene la llave del Auditor: sólo puede verlas.</div>
+  </div>
+  <div class="panel" id="m-alteradas">
+    <h2>Enviar una transacción alterada</h2>
+    <div class="nota" style="margin-bottom:8px">Cuatro trampas. El nodo debe rechazar cada una y decir por qué.</div>
+    <button class="rojo" data-a="alterada" data-x="clase=firma">Firma inválida</button>
+    <button class="rojo" data-a="alterada" data-x="clase=monto">Monto modificado tras firmar</button><br>
+    <button class="rojo" data-a="alterada" data-x="clase=emisor">Emisor no autorizado</button>
+    <button class="rojo" data-a="alterada" data-x="clase=nonce">Nonce repetido</button>
+    <div id="t-rechazo" class="alerta mono" style="margin-top:10px;min-height:54px"></div>
+  </div>
+</div>
+<div class="panel nota oculto" id="n-sensores">Esta computadora no tiene las llaves de los sensores: la planta y sus mandos están en la computadora de la Empresa.</div>
+
+<div class="panel">
+  <div class="rotulo" style="margin-bottom:10px">Últimos bloques · clic para ver sus firmas en el explorador</div>
+  <div id="cadena"></div>
+</div>
+
+<div class="rejilla fila3">
+  <div class="panel">
+    <div class="rotulo" style="margin-bottom:8px">Transacciones enviadas desde este panel</div>
+    <div id="actividad" class="mono"></div>
+  </div>
+  <div class="panel">
+    <div class="rotulo" style="margin-bottom:10px">Red · cada nodo tiene su copia</div>
+    <div id="red"></div>
+    <div class="rotulo" style="margin:14px 0 8px">Avisos de la cadena</div>
+    <div id="avisos" class="nota"></div>
+  </div>
+</div>
+<div id="aviso" class="oculto">Sin conexión con el panel. ¿Sigue abierta su ventana?</div>
+
+<script>
+"use strict";
+const CODIGO = "__CODIGO__";
+const $ = id => document.getElementById(id);
+const COLOR = {EN_REGLA_CERRADA:"#5fe08a", EXTRAYENDO:"#39c6ff", CUOTA_AGOTADA:"#ffb547",
+               ALERTA_INTEGRIDAD:"#ff5d6c", SUSPENDIDA:"#9b8cff"};
+const NOMBRE = {sensor_valvula:"válvula", sensor_caudal:"caudalímetro", sensor_sabotaje:"anti-sabotaje",
+                sensor_energia:"energía", autoridad:"Autoridad", auditor:"Auditor", intruso:"desconocido"};
+// De dónde sale el «paquete» de cada emisor, y adónde llega (el nodo).
+const ORIGEN = {sensor_valvula:[370,51], sensor_caudal:[699,69], sensor_sabotaje:[699,105],
+                sensor_energia:[769,267], autoridad:[72,33], auditor:[180,33], intruso:[266,33]};
+const DESTINO = [881, 47];
+let ultimoEvento = 0, primeraVez = true, bloquesVistos = new Set();
+// Una zona sólo se redibuja si sus datos cambiaron: así un botón no se
+// reemplaza justo mientras se le hace clic.
+const anterior = {};
+function cambio(zona, datos) {
+  const texto = JSON.stringify(datos);
+  if (anterior[zona] === texto) return false;
+  anterior[zona] = texto;
+  return true;
+}
+
+function el(etiqueta, clase, texto) {
+  const e = document.createElement(etiqueta);
+  if (clase) e.className = clase;
+  if (texto !== undefined) e.textContent = texto;      // siempre texto, nunca HTML
+  return e;
+}
+const num = (x, d = 1) => Number(x).toLocaleString("es-MX", {minimumFractionDigits: d, maximumFractionDigits: d});
+const hora = t => new Date(t * 1000).toLocaleTimeString("es-MX", {hour12: false});
+
+// ------------------------------------------------------------ botones
+$("f-apertura").addEventListener("input", e => $("f-apertura-v").textContent = e.target.value + " %");
+document.addEventListener("click", ev => {
+  const boton = ev.target.closest("button[data-a]");
+  if (!boton) return;
+  const datos = new URLSearchParams({codigo: CODIGO, accion: boton.dataset.a, desde: "tablero"});
+  if (boton.dataset.c) datos.set(boton.dataset.c, $("f-" + boton.dataset.c).value);
+  if (boton.dataset.x) { const [k, v] = boton.dataset.x.split("="); datos.set(k, v); }
+  if (boton.dataset.id) datos.set("id", boton.dataset.id);
+  fetch("/accion", {method: "POST", body: datos}).then(actualizar).catch(() => {});
+});
+
+// ------------------------------------------------------------ paquetes (transacciones viajando)
+function lanzarPaquete(evento) {
+  const [x0, y0] = ORIGEN[evento.quien] || ORIGEN.intruso, [x1, y1] = DESTINO;
+  const svgNS = "http://www.w3.org/2000/svg";
+  const grupo = document.createElementNS(svgNS, "g");
+  const circulo = document.createElementNS(svgNS, "circle");
+  const texto = document.createElementNS(svgNS, "text");
+  const color = evento.aceptada ? "#5fe08a" : "#ff5d6c";
+  circulo.setAttribute("r", 7); circulo.setAttribute("fill", color);
+  texto.textContent = evento.tipo; texto.setAttribute("font-size", "10"); texto.setAttribute("fill", color);
+  texto.setAttribute("x", 11); texto.setAttribute("y", 4);
+  grupo.append(circulo, texto); $("paquetes").append(grupo);
+  const led = document.querySelector("#s-" + evento.quien + " .ledS");
+  if (led) { led.classList.remove("late"); void led.getBoundingClientRect(); led.classList.add("late"); }
+  const inicio = performance.now(), dura = 1150;
+  (function paso(ahora) {
+    const p = Math.min(1, (ahora - inicio) / dura), s = p * p * (3 - 2 * p);
+    const x = x0 + (x1 - x0) * s, y = y0 + (y1 - y0) * s - Math.sin(Math.PI * s) * 26;
+    grupo.setAttribute("transform", `translate(${x},${y})`);
+    if (p < 1) return requestAnimationFrame(paso);
+    const caja = $("caja-nodo");
+    caja.style.stroke = color; caja.style.fill = evento.aceptada ? "#12301c" : "#3a1218";
+    if (!evento.aceptada) { texto.textContent = "✘ RECHAZADA"; texto.setAttribute("x", -40); texto.setAttribute("y", 46); }
+    setTimeout(() => { grupo.remove(); caja.style.stroke = ""; caja.style.fill = ""; }, evento.aceptada ? 350 : 1900);
+  })(inicio);
+}
+
+// ------------------------------------------------------------ dibujar
+function dibujarPlanta(f, c) {
+  const abierta = f.apertura > 0, fluye = f.lpm > 0 && f.energia;
+  $("compuerta").setAttribute("height", 20 * (1 - f.apertura / 100));
+  $("volante").style.transform = `rotate(${f.apertura * 3.6}deg)`;
+  $("v-apertura").textContent = abierta ? `ABIERTA ${f.apertura} %` : "CERRADA";
+  $("v-apertura").style.fill = abierta ? "var(--agua)" : "";
+  // agua después de la válvula: sólo si está abierta
+  $("agua-salida").setAttribute("opacity", abierta ? .35 + .65 * f.apertura / 100 : 0);
+  const rapidez = f.lpm_maximo ? Math.max(.08, f.lpm / f.lpm_maximo) : .08;
+  for (const id of ["flujo-a", "flujo-b"]) {
+    $(id).setAttribute("opacity", abierta ? 1 : 0);
+    $(id).style.setProperty("--dur", (0.5 / rapidez).toFixed(2) + "s");
+  }
+  // caudalímetro: el rotor gira más rápido con más caudal
+  $("rotor-giro").style.animationPlayState = fluye ? "running" : "paused";
+  $("rotor-giro").style.setProperty("--dur", (0.45 / rapidez).toFixed(2) + "s");
+  $("v-lpm").textContent = f.energia ? num(f.lpm, 0) + " L/min" : "— — —";
+  $("v-total").textContent = num(f.acumulado_m3) + " m³ medidos";
+  // caja sellada: tapa abierta o imán cerca
+  $("tapa").style.transform = f.carcasa_abierta ? "rotate(-24deg)" : "";
+  $("tapa").setAttribute("fill", f.carcasa_abierta ? "#ff5d6c" : "#3f7d5a");
+  const violada = f.carcasa_abierta || f.iman_cerca;
+  $("caja").setAttribute("stroke", violada ? "#ff5d6c" : "#3f7d5a");
+  $("caja").classList.toggle("alarma", violada);
+  $("v-caja").textContent = f.carcasa_abierta ? "CARCASA ABIERTA" : f.iman_cerca ? "CAMPO MAGNÉTICO" : "CAJA SELLADA";
+  $("v-caja").style.fill = violada ? "#ff5d6c" : "#5fae80";
+  $("iman").setAttribute("opacity", f.iman_cerca ? 1 : 0);
+  // energía y latido
+  $("rayo").setAttribute("fill", f.energia ? "var(--aviso)" : "#3a4658");
+  $("ecg").style.animationPlayState = f.energia ? "running" : "paused";
+  $("ecg").style.stroke = f.energia ? "var(--bien)" : "#3a4658";
+  $("v-latido").textContent = !f.energia ? "sin latido" :
+      f.segundos_desde_latido === null ? "esperando la cuota" : `latido hace ${Math.round(f.segundos_desde_latido)} s`;
+  $("v-latido").style.fill = f.energia ? "#8fd6a8" : "#ff8f9a";
+  for (const id of ["cable-e1", "cable-e2"]) $(id).classList.toggle("vivo", f.energia);
+  $("v-sinluz").style.display = f.energia ? "none" : "";
+  document.querySelectorAll(".sensor .ledS").forEach(led => {
+    if (led.closest("g").id.startsWith("s-sensor_")) led.style.opacity = f.energia ? 1 : .2; });
+  $("t-escenario").textContent = f.escenario ? `Escenario «${f.escenario}» en curso…` : "";
+  // tanque de la empresa: fracción de la cuota ya usada (dato de la cadena)
+  const usado = c && c.cuota_m3 ? Math.min(1, 1 - c.saldo_m3 / c.cuota_m3) : 0;
+  $("nivel").setAttribute("height", 142 * usado); $("nivel").setAttribute("y", 260 - 142 * usado);
+  $("v-extraido").textContent = Math.round(usado * 100) + " %";
+}
+
+function dibujarCadena(d) {
+  const cadena = d.cadena, c = cadena.concesiones[d.concesion];
+  $("t-nodo").textContent = cadena.nodo; $("v-nodo").textContent = cadena.nodo;
+  $("t-altura").textContent = cadena.altura; $("t-pares").textContent = cadena.pares.length;
+  $("t-espera").textContent = cadena.en_espera;
+  const estado = c ? c.estado : "SIN CUOTA";
+  $("t-estado").textContent = estado.replaceAll("_", " ");
+  $("t-estado").style.background = COLOR[estado] || "#55606f";
+  $("t-saldo").textContent = c ? num(c.saldo_m3) : "—";
+  $("t-cuota").textContent = c ? num(c.cuota_m3, 0) : "—";
+  $("t-periodo").textContent = c ? `(${c.periodo})` : "· falta asignar y cofirmar la cuota";
+  $("t-barra").setAttribute("width", c && c.cuota_m3 ? 300 * c.saldo_m3 / c.cuota_m3 : 0);
+  $("t-barra").setAttribute("fill", c && c.saldo_m3 * 10 <= c.cuota_m3 ? "var(--aviso)" : "var(--agua)");
+  $("t-valvula").textContent = (c ? c.valvula : 0) + " %";
+  $("t-infracciones").textContent = c ? c.infracciones : 0;
+  $("t-infracciones").style.color = c && c.infracciones ? "var(--mal)" : "";
+  if (cambio("alertas", c ? c.alertas : []))
+    $("t-alertas").replaceChildren(...(c ? c.alertas : []).map(a => el("div", "alerta", "⚠ " + a)));
+  if (d.fisico && c) {
+    const igual = d.fisico.apertura === c.valvula;
+    $("t-compara").textContent = igual
+      ? `La válvula física (${d.fisico.apertura} %) coincide con la registrada.`
+      : `La válvula física está al ${d.fisico.apertura} % y la cadena aún dice ${c.valvula} %: la transacción viaja o espera un bloque.`;
+  } else $("t-compara").textContent = c ? "—" : "Todavía no hay nada registrado para esta concesión.";
+
+  // propuestas pendientes
+  if (cambio("propuestas", [cadena.propuestas, d.mandos.auditor])) {
+  const cajas = cadena.propuestas.map(p => {
+    const caja = el("div", "propuesta");
+    caja.append(el("b", "", p.tipo + " "), el("span", "mono", JSON.stringify(p.datos)), el("br"));
+    caja.append(el("span", "nota mono", "id " + p.id.slice(0, 10) + " · firmada sólo por la Autoridad "));
+    if (d.mandos.auditor) {
+      const b = el("button", "agua", "Cofirmar como Auditor");
+      b.dataset.a = "cofirmar"; b.dataset.id = p.id; b.style.marginTop = "6px"; caja.append(el("br"), b);
+    }
+    return caja;
+  });
+  $("t-propuestas").replaceChildren(...(cajas.length ? cajas : [el("span", "nota", "Ninguna.")]));
+  }
+
+  // últimos bloques (el más nuevo a la derecha); sólo se anima el que acaba de llegar
+  if (cambio("bloques", cadena.bloques)) {
+  const tira = $("cadena"), nuevos = [];
+  [...cadena.bloques].reverse().forEach((b, i) => {
+    if (i) nuevos.push(el("div", "eslabon"));
+    const a = el("a", "bloque mono"); a.href = `${d.explorador}/bloque/${b.idx}`; a.target = "_blank";
+    if (bloquesVistos.has(b.hash) || primeraVez) a.style.animation = "none";
+    bloquesVistos.add(b.hash);
+    a.append(el("div", "rotulo", "bloque"), el("b", "", "#" + b.idx), el("div", "", b.hash.slice(0, 12) + "…"),
+             el("div", "nota", `${b.txs} tx · ${b.minero}`), el("div", "nota", hora(b.t)));
+    nuevos.push(a);
+  });
+  tira.replaceChildren(...nuevos); tira.scrollLeft = tira.scrollWidth;
+  }
+
+  // red
+  const filas = [["este nodo: " + cadena.nodo, cadena.altura, true]]
+      .concat(cadena.pares_detalle.map(p => [p.nombre, p.altura === null ? "?" : p.altura, p.misma_punta]));
+  if (cambio("red", [filas, cadena.aislado])) {
+  $("red").replaceChildren(...filas.map(([nombre, altura, igual]) => {
+    const fila = el("div", "nodo");
+    fila.append(el("span", "punto" + (igual ? "" : " mal")), el("b", "", nombre),
+                el("span", "mono nota", "altura " + altura),
+                el("span", "nota", igual ? "✔ misma cadena" : "distinta (sincronizando o bifurcación)"));
+    fila.lastChild.style.marginLeft = "auto";
+    return fila;
+  }));
+  if (cadena.aislado) $("red").append(el("div", "alerta", "Este nodo está AISLADO de la red."));
+  }
+  if (cambio("avisos", cadena.avisos)) $("avisos").replaceChildren(...cadena.avisos.slice(0, 7).map(a => {
+    const linea = el("div", "", `#${a.bloque} ${hora(a.t)} · ${a.nivel}: ${a.texto}`);
+    if (a.nivel === "ALERTA" || a.nivel === "INFRACCION") linea.style.color = "var(--mal)";
+    else if (a.nivel === "AVISO") linea.style.color = "var(--aviso)";
+    return linea;
+  }));
+}
+
+function dibujarEventos(eventos) {
+  const nuevos = eventos.filter(e => e.n > ultimoEvento);
+  for (const e of nuevos) {
+    if (!primeraVez) lanzarPaquete(e);
+    const fila = el("div", "ev" + (e.aceptada ? "" : " no"));
+    fila.append(el("span", "", hora(e.t)), el("span", "", (NOMBRE[e.quien] || e.quien)),
+                el("span", "", `${e.aceptada ? "✔" : "✘"} ${e.tipo} ${JSON.stringify(e.datos)} → ${e.motivo}`));
+    $("actividad").prepend(fila);
+    if (!e.aceptada) $("t-rechazo").textContent = `✘ ${e.tipo} RECHAZADA: ${e.motivo}`;
+    ultimoEvento = e.n;
+  }
+  while ($("actividad").children.length > 60) $("actividad").lastChild.remove();
+}
+
+async function actualizar() {
+  let d;
+  try { d = await (await fetch("/api", {cache: "no-store"})).json(); }
+  catch (error) { $("aviso").classList.remove("oculto"); $("t-vivo").classList.add("mal"); return; }
+  $("aviso").classList.add("oculto");
+  $("t-concesion").textContent = d.concesion; $("t-explorador").href = d.explorador;
+  for (const [zona, hay] of Object.entries(d.mandos)) {
+    const mando = $("m-" + zona), nota = $("n-" + zona);
+    if (mando) mando.classList.toggle("oculto", !hay);
+    if (nota) nota.classList.toggle("oculto", hay);
+  }
+  $("m-alteradas").classList.toggle("oculto", !d.mandos.sensores);
+  $("planta").parentElement.classList.toggle("oculto", !d.mandos.sensores);
+  $("t-vivo").classList.toggle("mal", !d.cadena);
+  if (d.cadena) dibujarCadena(d);
+  if (d.fisico) dibujarPlanta(d.fisico, d.cadena ? d.cadena.concesiones[d.concesion] : null);
+  dibujarEventos(d.eventos);
+  primeraVez = false;
+}
+actualizar();
+setInterval(actualizar, 1000);
+</script>
+</body>
+</html>
