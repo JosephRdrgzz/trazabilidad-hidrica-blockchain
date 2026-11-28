@@ -1,0 +1,3 @@
+# Las dos únicas librerías externas; ambas aparecen en los apuntes del curso.
+ecdsa>=0.18          # firmas ECDSA y puntos de secp256k1 (esquema_shamir.pdf)
+pycryptodome>=3.20   # AES-GCM para el keystore (esquema_shamir.pdf, qr_shamir.pdf)

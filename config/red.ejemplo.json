@@ -1,0 +1,7 @@
+{
+ "nodos": {
+  "joseph": {"host": "192.168.1.10", "puerto": 6001},
+  "vazquez": {"host": "192.168.1.11", "puerto": 6001},
+  "pinto": {"host": "192.168.1.12", "puerto": 6001}
+ }
+}
