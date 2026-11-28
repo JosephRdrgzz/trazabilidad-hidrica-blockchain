@@ -28,7 +28,7 @@ Requisito: **Python 3.10 o posterior** (en Windows, instalarlo desde python.org 
 **macOS / Linux**
 
 ```bash
-git clone URL_DEL_REPOSITORIO agua-blockchain
+git clone https://github.com/JosephRdrgzz/trazabilidad-hidrica-blockchain.git agua-blockchain
 ```
 
 ```bash
@@ -42,7 +42,7 @@ sh scripts/instalar.sh
 **Windows** (símbolo del sistema o PowerShell)
 
 ```bat
-git clone URL_DEL_REPOSITORIO agua-blockchain
+git clone https://github.com/JosephRdrgzz/trazabilidad-hidrica-blockchain.git agua-blockchain
 cd agua-blockchain
 scripts\instalar.bat
 ```
