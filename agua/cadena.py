@@ -57,9 +57,13 @@ class Cadena:
         lista.reverse()
         return lista
 
-    def avisos_recientes(self, cuantos=15):
+    def estado_tras(self, hash_bloque):
+        """Estado de las concesiones justo después del bloque dado."""
+        return self._estado_de(hash_bloque)
+
+    def avisos_recientes(self, cuantos=15, principal=None):
         resultado = []
-        for bloque in reversed(self.principal()):
+        for bloque in reversed(principal or self.principal()):
             for aviso in reversed(self.avisos[bloque["hash"]]):
                 resultado.append(dict(aviso, bloque=bloque["idx"]))
                 if len(resultado) >= cuantos:
@@ -91,7 +95,7 @@ class Cadena:
             raise ValueError("El número de bloque no sigue al de su padre")
         if bloque["t"] < padre["t"]:
             raise ValueError("El bloque es más antiguo que su padre")
-        if bloque["t"] > time.time() + bloques.TOLERANCIA_RELOJ:
+        if bloque["t"] > time.time() + reglas.TOLERANCIA_RELOJ:
             raise ValueError("El bloque viene del futuro")
 
         # Reglas del caso de uso sobre una COPIA del estado del padre.
@@ -206,20 +210,21 @@ class Cadena:
 def revisar_archivo(ruta, contexto):
     """Auditoría de un archivo de cadena: lista TODOS los problemas que tenga.
 
-    A diferencia de `Cadena.cargar` (que se detiene en el primer error), aquí
-    cada comprobación es independiente, para poder mostrar qué se rompe cuando
+    Devuelve (problemas, número de bloques del archivo). A diferencia de
+    `Cadena.cargar` (que se detiene en el primer error), aquí cada
+    comprobación es independiente, para poder mostrar qué se rompe cuando
     alguien altera un bloque: su hash, su raíz de Merkle, alguna firma y el
     enlace del bloque siguiente.
     """
     ruta = Path(ruta)
     if not ruta.exists():
-        return ["No existe el archivo de la cadena"]
+        return ["No existe el archivo de la cadena"], 0
     try:
         lista = cargar_json(ruta)
     except ValueError:
-        return ["El archivo no es JSON válido"]
+        return ["El archivo no es JSON válido"], 0
     if not isinstance(lista, list):
-        return ["El archivo no es una lista de bloques"]
+        return ["El archivo no es una lista de bloques"], 0
     problemas = []
     anterior = bloques.bloque_genesis(contexto)
     for bloque in lista:
@@ -249,4 +254,10 @@ def revisar_archivo(ruta, contexto):
         except (KeyError, TypeError, ValueError, AttributeError):
             problemas.append(f"Bloque {n}: contenido mal formado")
         anterior = bloque
-    return problemas
+    # Además, la misma validación completa que hace el nodo al arrancar
+    # (minero autorizado, números consecutivos, fechas, reglas de la concesión).
+    try:
+        Cadena(contexto).cargar(ruta)
+    except ValueError as error:
+        problemas.append(f"El nodo rechazaría este archivo al arrancar: {error}")
+    return problemas, len(lista)

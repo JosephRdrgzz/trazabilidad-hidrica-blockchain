@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import consola, llaves, reporte, shamir, simulador, web
 from .config import (ROLES, cargar_contexto, cargar_json, cargar_red, crear_contexto,
-                     guardar_json)
+                     es_concesion, guardar_json)
 from .cripto import generar_llave
 from .nodo import Nodo
 from .red import Cliente
@@ -55,8 +55,9 @@ def _armar_genesis(base, bits, forzar=False):
 
 
 def cmd_llaves(a):
-    if a.rol.startswith("sensor_") and not a.concesion:
-        raise ValueError("Los sensores necesitan --concesion")
+    if a.rol.startswith("sensor_") and not es_concesion(a.concesion):
+        raise ValueError("Los sensores necesitan --concesion con mayúsculas, dígitos y guiones "
+                         "(p. ej. CONC-001)")
     contrasena = llaves.pedir_contrasena(f"Contraseña nueva para «{a.nombre}»: ", confirmar=True)
     ficha = _crear_llave(a.dir, a.nombre, a.rol, a.concesion, contrasena)
     print(f"Keystore cifrado: {llaves.ruta_keystore(a.dir, a.nombre)}  (NO se sube al repositorio)")
@@ -107,7 +108,7 @@ def cmd_nodo(a):
         try:
             web.iniciar(nodo, puerto + 1000)
             print(f"Página de estado: http://127.0.0.1:{puerto + 1000}")
-        except OSError as error:
+        except (OSError, OverflowError) as error:
             print(f"No se pudo abrir la página de estado: {error}")
     try:
         if a.sin_consola:
@@ -127,6 +128,8 @@ def cmd_simulador(a):
     red = cargar_red(a.dir)
     if a.nodo not in red:
         raise ValueError(f"«{a.nodo}» no está en config/red.json")
+    if not es_concesion(a.concesion):
+        raise ValueError("Identificador de concesión inválido (p. ej. CONC-001)")
     contrasena = llaves.pedir_contrasena("Contraseña de los keystores de los sensores: ")
     llaves_sensores = {
         rol: llaves.abrir_keystore(llaves.ruta_keystore(a.dir, rol.replace("_", "-")), contrasena)
@@ -150,41 +153,62 @@ def cmd_simulador(a):
         cliente.cerrar()
 
 
+def _ficha_de_llave(a, publica):
+    """La parte debe ser de una llave que conste en el génesis de esta red."""
+    ficha = cargar_contexto(a.dir)["autorizados"].get(publica)
+    if ficha is None:
+        raise ValueError("Esa parte es de una llave que NO está en el génesis de esta red")
+    return ficha
+
+
 def cmd_shamir(a):
+    def clave_de_parte(texto, confirmar=False):
+        # Cada custodio teclea la suya: aquí no vale la variable de entorno.
+        return llaves.pedir_contrasena(texto, confirmar=confirmar, permitir_entorno=False)
+
     if a.accion == "repartir":
         contrasena = llaves.pedir_contrasena(f"Contraseña del keystore «{a.llave}»: ")
         sk = llaves.abrir_keystore(llaves.ruta_keystore(a.dir, a.llave), contrasena)
-        claves = [llaves.pedir_contrasena(f"Contraseña del custodio de la parte {i} de {a.n}: ",
-                                          confirmar=True) for i in range(1, a.n + 1)]
+        claves = [clave_de_parte(f"Contraseña del custodio de la parte {i} de {a.n}: ", True)
+                  for i in range(1, a.n + 1)]
         rutas = shamir.repartir_llave(a.dir, a.llave, sk, claves, a.k)
         print(f"Llave «{a.llave}» repartida: {a.k} de {a.n} partes la reconstruyen.")
         for ruta in rutas:
             print(f"  {ruta}")
         print("Entrega cada archivo a un custodio distinto y bórralo de esta computadora.")
+        print(f"El keystore original ({llaves.ruta_keystore(a.dir, a.llave).name}) sigue aquí "
+              "para operar; las partes son el respaldo si se pierde.")
     elif a.accion == "verificar":
+        if not a.partes:
+            raise ValueError("Indica al menos un archivo de parte")
         for archivo in a.partes:
-            parte = shamir.abrir_parte(archivo, llaves.pedir_contrasena(f"Contraseña de {archivo}: "))
-            print(f"  {archivo}: parte {parte['x']} de {parte['n']} VÁLIDA (Feldman) para la llave "
-                  f"{parte['publica'][:16]}…")
+            parte = shamir.abrir_parte(archivo, clave_de_parte(f"Contraseña de {archivo}: "))
+            ficha = _ficha_de_llave(a, parte["publica"])
+            print(f"  {archivo}: parte {parte['x']} de {parte['n']} VÁLIDA (Feldman) para la "
+                  f"llave «{ficha['nombre']}» del génesis ({parte['publica'][:16]}…)")
     elif a.accion == "recuperar":
-        abiertas = [shamir.abrir_parte(p, llaves.pedir_contrasena(f"Contraseña de {p}: "))
-                    for p in a.partes]
-        sk = shamir.recuperar_llave(abiertas)
         ruta = llaves.ruta_keystore(a.dir, a.llave)
         if ruta.exists():
             raise ValueError(f"Ya existe {ruta}; muévelo antes de recuperar")
-        nueva = llaves.pedir_contrasena("Contraseña NUEVA para el keystore recuperado: ",
-                                        confirmar=True)
-        publica = llaves.guardar_keystore(ruta, sk, nueva, a.llave, abiertas[0].get("rol", a.llave))
-        print(f"Llave reconstruida con {len(abiertas)} partes; coincide con la pública {publica[:16]}…")
+        if not a.partes:
+            raise ValueError("Indica los archivos de las partes")
+        abiertas = [shamir.abrir_parte(p, clave_de_parte(f"Contraseña de {p}: "))
+                    for p in a.partes]
+        sk = shamir.recuperar_llave(abiertas)
+        ficha = _ficha_de_llave(a, abiertas[0]["publica"])
+        nueva = clave_de_parte("Contraseña NUEVA para el keystore recuperado: ", True)
+        publica = llaves.guardar_keystore(ruta, sk, nueva, a.llave, ficha["rol"])
+        print(f"Llave reconstruida con {len(abiertas)} partes; coincide con la pública de "
+              f"«{ficha['nombre']}» en el génesis ({publica[:16]}…)")
         print(f"Keystore nuevo: {ruta}")
 
 
 def cmd_verificar_reporte(a):
     contexto = cargar_contexto(a.dir)
     problemas = reporte.verificar(cargar_json(a.archivo), contexto)
-    consola.imprimir_problemas(problemas, "El reporte verifica: firmas, pruebas de Merkle, "
-                               "bloques y resumen son correctos.")
+    consola.imprimir_problemas(problemas, consola.REPORTE_BIEN)
+    if not problemas:
+        print("  Nota: sin un nodo a la mano no se puede saber si el emisor omitió eventos.")
     if problemas:
         sys.exit(1)
 
@@ -240,6 +264,11 @@ def main(argumentos=None):
     s.add_argument("archivo")
     s.set_defaults(funcion=cmd_verificar_reporte)
 
+    for salida in (sys.stdout, sys.stderr):
+        try:        # consolas de Windows sin UTF-8: sustituir, no fallar
+            salida.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     a = p.parse_args(argumentos)
     try:
         a.funcion(a)

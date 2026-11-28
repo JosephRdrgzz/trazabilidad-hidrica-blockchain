@@ -95,6 +95,8 @@ def abrir_keystore(ruta, contrasena):
     try:
         contenido = cargar_json(ruta)
         publica = contenido["publica"]
+        if not isinstance(publica, str):
+            raise ValueError("llave pública mal formada")
     except (ValueError, KeyError, TypeError):
         raise ValueError(f"El keystore {ruta} está dañado") from None
     secreto = descifrar(contenido, contrasena, publica)
@@ -107,13 +109,15 @@ def abrir_keystore(ruta, contrasena):
     return sk
 
 
-def pedir_contrasena(texto="Contraseña: ", confirmar=False):
+def pedir_contrasena(texto="Contraseña: ", confirmar=False, permitir_entorno=True):
     """Pide la contraseña sin mostrarla en pantalla.
 
     Para pruebas y demostraciones desatendidas se puede dar en la variable de
     entorno AGUA_CONTRASENA; nunca se escribe en archivos ni en el código.
+    Las partes de Shamir no la aceptan (`permitir_entorno=False`): cada
+    custodio debe teclear la suya, o las tres quedarían con la misma.
     """
-    de_entorno = os.environ.get("AGUA_CONTRASENA")
+    de_entorno = os.environ.get("AGUA_CONTRASENA") if permitir_entorno else None
     if de_entorno:
         return de_entorno
     contrasena = getpass.getpass(texto)

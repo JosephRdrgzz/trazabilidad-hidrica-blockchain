@@ -350,7 +350,7 @@ class PruebasCadena(unittest.TestCase):
         with tempfile.TemporaryDirectory() as carpeta:
             ruta = Path(carpeta) / "cadena.json"
             self.cadena.guardar(ruta)
-            self.assertEqual(revisar_archivo(ruta, self.ctx), [])
+            self.assertEqual(revisar_archivo(ruta, self.ctx), ([], 2))
             copia = Cadena(self.ctx)
             self.assertEqual(copia.cargar(ruta), 2)
             self.assertEqual(copia.punta, self.cadena.punta)
@@ -361,12 +361,12 @@ class PruebasCadena(unittest.TestCase):
             guardar_json(ruta, lista)
             with self.assertRaisesRegex(ValueError, "Bloque 2 inválido"):
                 Cadena(self.ctx).cargar(ruta)
-            problemas = revisar_archivo(ruta, self.ctx)
+            problemas, _ = revisar_archivo(ruta, self.ctx)
             self.assertTrue(any("raíz de Merkle" in p for p in problemas))
             self.assertTrue(any("Firma del emisor" in p for p in problemas))
             # También si se borra un bloque intermedio (cadena rota).
             guardar_json(ruta, [self.cadena.principal()[2]])
-            self.assertTrue(any("cadena rota" in p for p in revisar_archivo(ruta, self.ctx)))
+            self.assertTrue(any("cadena rota" in p for p in revisar_archivo(ruta, self.ctx)[0]))
 
     def test_localizador_y_sincronizacion(self):
         self.sembrar()

@@ -5,7 +5,6 @@ que SHA256(SHA256(encabezado ‖ nonce)) ≤ objetivo, y abandonar si mientras
 tanto llega un bloque válido de otro nodo.
 """
 
-import hashlib
 import secrets
 import time
 
@@ -24,8 +23,7 @@ def minar(bloque, objetivo, debe_parar):
     nonce = secrets.randbelow(2 ** 32)
     while True:
         for _ in range(INTENTOS_POR_TANDA):
-            primer = hashlib.sha256(base + str(nonce).encode("ascii")).digest()
-            resultado = hashlib.sha256(primer).hexdigest()
+            resultado = bloques.hash_con_nonce(base, nonce)
             if int(resultado, 16) <= objetivo:
                 return nonce, resultado
             nonce += 1

@@ -54,7 +54,8 @@ class Consola:
         return self.abiertas[nombre]
 
     def _enviar(self, tipo, concesion, datos, llave):
-        tx = bloques.crear_tx(self.nodo.contexto, tipo, concesion, datos, self._llave(llave))
+        tx = bloques.crear_tx(self.nodo.contexto, tipo, concesion, datos, self._llave(llave),
+                              nonce=self.nodo.nonce())
         aceptada, motivo = self.nodo.recibir_tx(tx)
         print(f"  {'ok' if aceptada else 'RECHAZADA'}: {motivo} (id {bloques.id_tx(tx)[:10]})")
 
@@ -74,7 +75,7 @@ class Consola:
         elif orden == "estado":
             self._estado()
         elif orden == "cadena":
-            cuantos = int(a[0]) if a else 10
+            cuantos = max(1, int(a[0])) if a else 10
             with nodo.candado:
                 principal = nodo.cadena.principal()
             for b in principal[-cuantos:]:
@@ -134,18 +135,22 @@ class Consola:
             self._verificar_documento(Path(" ".join(a)))
         elif orden == "reporte":
             with nodo.candado:
-                contenido = reporte.generar(nodo.cadena, a[0])
+                contenido = reporte.generar(nodo.cadena, a[0], nodo.sk)
             guardar_json(Path(a[1]), contenido)
             print(f"  Reporte con {len(contenido['eventos'])} eventos guardado en {a[1]}")
-            print(f"  SHA-256 del reporte: {contenido['sha256']}")
+            print(f"  SHA-256 del reporte: {contenido['sha256']} (sellado con la firma de este nodo)")
         elif orden == "verificar-reporte":
             with nodo.candado:
                 problemas = reporte.verificar(cargar_json(Path(a[0])), nodo.contexto, nodo.cadena)
-            imprimir_problemas(problemas, "El reporte verifica: firmas, pruebas de Merkle, "
-                               "bloques y resumen son correctos.")
+            imprimir_problemas(problemas, REPORTE_BIEN + " Además coincide con la cadena "
+                               "de este nodo.")
         elif orden == "minar":
             if a[0] == "ahora":
-                nodo.minar_una_vez = True
+                with nodo.candado:
+                    hay = bool(nodo.espera)
+                    nodo.minar_una_vez = hay
+                if not hay:
+                    print("  No hay transacciones en espera: no se mina nada.")
                 nodo.hay_trabajo.set()
             else:
                 nodo.minar_auto = a[0] == "si"
@@ -180,10 +185,14 @@ class Consola:
 
     def _verificar(self):
         with self.nodo.candado:
-            problemas = modulo_cadena.revisar_archivo(self.nodo.ruta_cadena, self.nodo.contexto)
+            problemas, en_archivo = modulo_cadena.revisar_archivo(self.nodo.ruta_cadena,
+                                                                  self.nodo.contexto)
             altura = self.nodo.cadena.altura()
-        imprimir_problemas(problemas, f"Archivo local íntegro: {altura} bloques con hash, "
-                           "raíz de Merkle, firmas, prueba de trabajo y enlaces correctos.")
+        if not problemas and en_archivo != altura:
+            problemas.append(f"El archivo tiene {en_archivo} bloques y el nodo tiene {altura} "
+                             "en memoria (archivo recortado o desactualizado)")
+        imprimir_problemas(problemas, f"Archivo local íntegro: {en_archivo} bloques con hash, "
+                           "raíz de Merkle, firmas, prueba de trabajo, enlaces y reglas correctos.")
 
     def _alterar(self, n):
         """Edita el archivo local SIN recalcular nada, como haría un atacante."""
@@ -201,7 +210,8 @@ class Consola:
                 cambio = "sello de tiempo +1 s"
             guardar_json(self.nodo.ruta_cadena, lista)
         print(f"  Bloque {n} alterado en el archivo local ({tx['tipo']}: {cambio}).")
-        print("  Ejecuta «verificar». Al reiniciar, el nodo rechazará este archivo.")
+        print("  Ejecuta «verificar» ahora (el siguiente bloque que llegue reescribe el archivo "
+              "con la copia buena). Al reiniciar, el nodo rechazará este archivo.")
 
     def _verificar_documento(self, ruta):
         resumen = cripto.sha256_hex(ruta.read_bytes())
@@ -215,6 +225,10 @@ class Consola:
                 print(f"  COINCIDE con «{d['nombre']}» anclado para {d['concesion']} el {fecha}")
         else:
             print("  NO coincide con ningún documento anclado (fue modificado o nunca se ancló)")
+
+
+REPORTE_BIEN = ("El reporte verifica: sello, firmas, posiciones de Merkle, bloques y "
+                "resumen son correctos.")
 
 
 def imprimir_problemas(problemas, mensaje_bien):
@@ -237,5 +251,11 @@ def ciclo(nodo, base):
         try:
             if not consola.ejecutar(linea):
                 break
-        except (ValueError, IndexError, OSError) as error:
-            print(f"  No se pudo: {error if str(error) else 'falta un argumento'}")
+        except IndexError:
+            print("  No se pudo: falta un argumento (escribe «ayuda»)")
+        except (ValueError, OSError) as error:
+            print(f"  No se pudo: {error}")
+        except (EOFError, KeyboardInterrupt):
+            print("\n  Comando cancelado.")
+        except Exception as error:      # un comando con datos raros no debe apagar el nodo
+            print(f"  No se pudo ({type(error).__name__}): {error}")

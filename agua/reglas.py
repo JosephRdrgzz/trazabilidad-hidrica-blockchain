@@ -16,10 +16,6 @@ Cómo leerlo:
 
 TOLERANCIA_RELOJ = 120          # segundos que un reloj puede ir adelantado
 
-ESTADOS = ("EN_REGLA_CERRADA", "EXTRAYENDO", "CUOTA_AGOTADA",
-           "ALERTA_INTEGRIDAD", "SUSPENDIDA")
-
-
 def estado_inicial():
     return {"concesiones": {}, "nonces": {}, "documentos": []}
 
@@ -89,7 +85,9 @@ def aplicar_tx(estado, tx, contexto, avisos, t_bloque):
             "suspendida": anterior["suspendida"] if anterior else False,
             "alertas": anterior["alertas"] if anterior else [],
             "infracciones": anterior["infracciones"] if anterior else 0,
-            "ultimo_heartbeat": anterior["ultimo_heartbeat"] if anterior else tx["t"],
+            # El «reloj» del heartbeat arranca cuando la cuota ENTRA a la cadena,
+            # no cuando se propuso (la cofirma puede tardar).
+            "ultimo_heartbeat": anterior["ultimo_heartbeat"] if anterior else t_bloque,
             "desconexion_reportada": anterior["desconexion_reportada"] if anterior else False,
             "aviso_90": False,
         }
@@ -141,9 +139,13 @@ def aplicar_tx(estado, tx, contexto, avisos, t_bloque):
             concesion["desconexion_reportada"] = False
 
         elif tipo == "DesconexionSospechosa":
-            # La cadena comprueba que de verdad falta el latido: el Auditor no
-            # puede inventar una desconexión.
-            silencio = tx["t"] - concesion["ultimo_heartbeat"]
+            # La cadena comprueba que de verdad falta el latido. El silencio se
+            # mide con la hora del BLOQUE cuando es menor que la que declara el
+            # Auditor: así no puede inventar una desconexión posfechando su
+            # transacción. Además debe citar el último latido que consta.
+            if datos["ultimo_heartbeat"] != concesion["ultimo_heartbeat"]:
+                raise ValueError("El último heartbeat citado no es el que consta en la cadena")
+            silencio = min(tx["t"], t_bloque) - concesion["ultimo_heartbeat"]
             if silencio <= contexto["intervalo_heartbeat"]:
                 raise ValueError("Hay un heartbeat reciente: no hay desconexión")
             if concesion["desconexion_reportada"]:
@@ -159,6 +161,9 @@ def aplicar_tx(estado, tx, contexto, avisos, t_bloque):
         elif tipo == "Reactivar":
             concesion["suspendida"] = False
             concesion["alertas"] = []
+            # Borrón y cuenta nueva también para la vigilancia del heartbeat.
+            concesion["desconexion_reportada"] = False
+            concesion["ultimo_heartbeat"] = max(concesion["ultimo_heartbeat"], t_bloque)
             _aviso(avisos, tx, "INFO", f"Concesión reactivada: {datos['motivo']}")
 
         else:

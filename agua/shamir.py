@@ -16,6 +16,7 @@ Cómo leer la salida: cada parte es un punto (x, y) del polinomio. C_0 es la
 llave pública de siempre, así que al reconstruir se comprueba que d·G = C_0.
 """
 
+import os
 import secrets
 from pathlib import Path
 
@@ -118,6 +119,10 @@ def guardar_parte(ruta, nombre, publica, k, n, x, y, compromisos, contrasena):
                  "publica": publica, "k": k, "n": n, "x": x, "compromisos": compromisos}
     contenido.update(caja)
     guardar_json(ruta, contenido)
+    try:
+        os.chmod(ruta, 0o600)
+    except OSError:
+        pass
 
 
 def abrir_parte(ruta, contrasena):
@@ -142,6 +147,11 @@ def abrir_parte(ruta, contrasena):
 def repartir_llave(base, nombre, sk, contrasenas, k=2):
     """Reparte la llave `sk` en len(contrasenas) archivos cifrados."""
     n = len(contrasenas)
+    existentes = [ruta_parte(base, nombre, x) for x in range(1, n + 1)
+                  if ruta_parte(base, nombre, x).exists()]
+    if existentes:
+        raise ValueError(f"Ya existen partes de «{nombre}» ({existentes[0]}); muévelas antes "
+                         "de repartir otra vez (un reparto nuevo invalida el anterior)")
     publica = cripto.publica_hex(sk)
     partes, compromisos = repartir(sk.privkey.secret_multiplier, k, n)
     rutas = []

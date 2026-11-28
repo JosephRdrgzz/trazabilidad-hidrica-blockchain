@@ -3,17 +3,23 @@
 Qué responde: ¿cómo demuestra la empresa (o la autoridad) el historial de una
 concesión a alguien que NO tiene la cadena?
 
-El reporte lleva, por cada evento, la transacción firmada, el encabezado del
-bloque donde quedó y su prueba de Merkle. Quien lo recibe sólo necesita el
-archivo génesis para comprobar que:
-  1. cada evento está firmado por un sensor o actor autorizado;
-  2. cada evento pertenece al bloque que dice (prueba de Merkle);
-  3. cada bloque tiene prueba de trabajo y firma de un nodo autorizado;
-  4. el saldo y el estado declarados salen de aplicar las reglas a los eventos;
-  5. el archivo no fue editado (su SHA-256 coincide).
+El reporte lleva, por cada evento: la transacción firmada, el encabezado del
+bloque donde quedó, la lista de identificadores de ese bloque, su posición y
+su prueba de Merkle. Además va SELLADO: el nodo que lo emite firma su SHA-256.
 
-Límite honesto: un reporte prueba que lo incluido es auténtico, pero no que
-esté completo. Para eso hay que compararlo con un nodo (`contra_cadena`).
+Quien lo recibe sólo necesita el archivo génesis para comprobar que:
+  1. lo selló un nodo autorizado y nadie lo editó después;
+  2. cada evento está firmado por un sensor o actor autorizado;
+  3. cada evento ocupa la posición que dice dentro de su bloque (Merkle);
+  4. cada bloque tiene prueba de trabajo y firma de un nodo autorizado;
+  5. los eventos van en el orden de la cadena;
+  6. el saldo, el estado y los documentos declarados salen de aplicar las
+     reglas a esos eventos.
+
+Límite honesto: sin la cadena no se puede saber si el nodo emisor OMITIÓ
+eventos (el sello sólo dice quién responde por el reporte). Con un nodo a la
+mano (`contra_cadena`) sí: el reporte debe ser idéntico al que ese nodo
+generaría para la misma altura.
 
 Base del curso: time_stamping.pdf §4 (Merkle + anclaje) y
 aplicaciones_compromiso.pdf §4 (pruebas de inclusión).
@@ -21,36 +27,81 @@ aplicaciones_compromiso.pdf §4 (pruebas de inclusión).
 
 from . import bloques, cripto, reglas
 
+CAMPOS_FIRMA = ("sha256", "sellado_por", "firma_sello")
+
 
 def _sello(reporte):
     return cripto.sha256_hex(cripto.json_canonico(
-        {k: v for k, v in reporte.items() if k != "sha256"}))
+        {k: v for k, v in reporte.items() if k not in CAMPOS_FIRMA}))
 
 
-def generar(cadena, concesion):
-    """Arma el reporte de una concesión a partir de la cadena principal."""
+def _documentos(estado, concesion):
+    return [d for d in estado["documentos"] if d["concesion"] == concesion]
+
+
+def generar(cadena, concesion, sk_nodo=None, hasta_idx=None):
+    """Arma el reporte de una concesión a partir de la cadena principal.
+
+    `hasta_idx` permite generarlo tal como era a cierta altura. Si se da
+    `sk_nodo`, el reporte queda sellado con la firma de ese nodo.
+    """
+    principal = cadena.principal()
+    if hasta_idx is not None:
+        principal = principal[:hasta_idx + 1]
+    ultimo = principal[-1]
     eventos = []
-    for bloque in cadena.principal()[1:]:
+    for bloque in principal[1:]:
         ids = [bloques.id_tx(tx) for tx in bloque["txs"]]
         for posicion, tx in enumerate(bloque["txs"]):
             if tx["concesion"] == concesion:
                 eventos.append({
                     "tx": tx,
                     "encabezado": bloques.encabezado_de(bloque),
+                    "ids_bloque": ids,
+                    "posicion": posicion,
                     "prueba": cripto.prueba_merkle(ids, posicion),
                 })
-    datos = cadena.estado()["concesiones"].get(concesion)
+    estado = cadena.estado_tras(ultimo["hash"])
+    datos = estado["concesiones"].get(concesion)
     reporte = {
         "titulo": "Reporte de cumplimiento hídrico",
         "red": cadena.contexto["id_red"],
         "concesion": concesion,
-        "hasta_bloque": {"idx": cadena.altura(), "hash": cadena.punta},
+        "hasta_bloque": {"idx": ultimo["idx"], "hash": ultimo["hash"]},
         "resumen": reglas.resumen_concesion(datos) if datos else None,
-        "documentos": [d for d in cadena.estado()["documentos"] if d["concesion"] == concesion],
+        "documentos": _documentos(estado, concesion),
         "eventos": eventos,
     }
     reporte["sha256"] = _sello(reporte)
+    if sk_nodo is not None:
+        reporte["sellado_por"] = cripto.publica_hex(sk_nodo)
+        reporte["firma_sello"] = cripto.firmar(sk_nodo, bytes.fromhex(reporte["sha256"]))
     return reporte
+
+
+def _verificar_evento(evento, concesion, contexto, estado, previo):
+    """Comprueba un evento y lo aplica al estado. Devuelve su (idx, posición)."""
+    tx, encabezado = evento["tx"], evento["encabezado"]
+    ids, posicion = evento["ids_bloque"], evento["posicion"]
+    bloques.verificar_tx(tx, contexto)
+    if tx["concesion"] != concesion:
+        raise ValueError("pertenece a otra concesión")
+    bloques.validar_encabezado(encabezado, contexto)
+    ident = bloques.id_tx(tx)
+    if (not isinstance(ids, list) or type(posicion) is not int
+            or not 0 <= posicion < len(ids) or ids[posicion] != ident):
+        raise ValueError("no ocupa la posición que declara dentro de su bloque")
+    if not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError("la lista de transacciones del bloque es inválida")
+    if cripto.raiz_merkle(ids) != encabezado["raiz_merkle"]:
+        raise ValueError("la lista de transacciones no da la raíz de Merkle del bloque")
+    if not cripto.verificar_prueba_merkle(ident, evento["prueba"], encabezado["raiz_merkle"]):
+        raise ValueError("la prueba de Merkle no lleva a la raíz del bloque")
+    lugar = (encabezado["idx"], posicion)
+    if lugar <= previo:
+        raise ValueError("los eventos no están en el orden de la cadena")
+    reglas.aplicar_tx(estado, tx, contexto, [], encabezado["t"])
+    return lugar
 
 
 def verificar(reporte, contexto, contra_cadena=None):
@@ -59,45 +110,50 @@ def verificar(reporte, contexto, contra_cadena=None):
     try:
         if reporte.get("sha256") != _sello(reporte):
             problemas.append("El SHA-256 del reporte no coincide: el archivo fue modificado")
+        ficha = contexto["autorizados"].get(reporte.get("sellado_por"))
+        if ficha is None or ficha["rol"] != "nodo":
+            problemas.append("El reporte no está sellado por un nodo autorizado")
+        elif not cripto.verificar_firma(reporte["sellado_por"],
+                                        bytes.fromhex(reporte["sha256"]),
+                                        reporte.get("firma_sello")):
+            problemas.append("La firma del sello no es válida: el reporte fue modificado "
+                             "después de emitirse")
         if reporte["red"] != contexto["id_red"]:
             problemas.append("El reporte es de otra red (génesis distinto)")
         concesion = reporte["concesion"]
         estado = reglas.estado_inicial()
-        documentos = []
-        idx_previo = 0
+        previo = (0, -1)
         for numero, evento in enumerate(reporte["eventos"], start=1):
-            tx, encabezado = evento["tx"], evento["encabezado"]
             try:
-                bloques.verificar_tx(tx, contexto)
-                if tx["concesion"] != concesion:
-                    raise ValueError("pertenece a otra concesión")
-                bloques.validar_encabezado(encabezado, contexto)
-                if not cripto.verificar_prueba_merkle(bloques.id_tx(tx), evento["prueba"],
-                                                      encabezado["raiz_merkle"]):
-                    raise ValueError("la prueba de Merkle no lleva a la raíz del bloque")
-                if encabezado["idx"] < idx_previo:
-                    raise ValueError("los eventos no están en orden de bloque")
-                idx_previo = encabezado["idx"]
-                if contra_cadena is not None:
-                    local = contra_cadena.bloques.get(encabezado["hash"])
-                    if local is None or local not in contra_cadena.principal():
-                        raise ValueError("su bloque no está en la cadena principal de este nodo")
-                reglas.aplicar_tx(estado, tx, contexto, [], encabezado["t"])
-                if tx["tipo"] == "AnclarDocumento":
-                    documentos.append(tx["datos"]["sha256"])
+                previo = _verificar_evento(evento, concesion, contexto, estado, previo)
             except ValueError as error:
-                problemas.append(f"Evento {numero} ({tx.get('tipo', '?') if isinstance(tx, dict) else '?'}): {error}")
+                tx = evento.get("tx") if isinstance(evento, dict) else None
+                tipo = tx.get("tipo", "?") if isinstance(tx, dict) else "?"
+                problemas.append(f"Evento {numero} ({tipo}): {error}")
         datos = estado["concesiones"].get(concesion)
-        calculado = reglas.resumen_concesion(datos) if datos else None
-        if calculado != reporte["resumen"]:
+        if (reglas.resumen_concesion(datos) if datos else None) != reporte["resumen"]:
             problemas.append("El resumen (saldo/estado) no sale de aplicar las reglas a los eventos")
-        if [d["sha256"] for d in reporte["documentos"]] != documentos:
+        if _documentos(estado, concesion) != reporte["documentos"]:
             problemas.append("La lista de documentos anclados no corresponde a los eventos")
+        if previo[0] > reporte["hasta_bloque"]["idx"]:
+            problemas.append("Hay eventos posteriores al bloque que el reporte dice cubrir")
         if contra_cadena is not None:
-            completo = generar(contra_cadena, concesion)
-            if len(completo["eventos"]) != len(reporte["eventos"]):
-                problemas.append("El reporte no tiene los mismos eventos que la cadena de este nodo "
-                                 "(está incompleto o es de otro momento)")
-    except (KeyError, TypeError, AttributeError):
+            problemas.extend(_comparar_con_cadena(reporte, contra_cadena, concesion))
+    except (KeyError, TypeError, AttributeError, ValueError):
         problemas.append("El reporte está mal formado")
     return problemas
+
+
+def _comparar_con_cadena(reporte, cadena, concesion):
+    """El reporte debe ser idéntico al que este nodo generaría a esa altura."""
+    hasta = reporte["hasta_bloque"]
+    principal = cadena.principal()
+    idx = hasta["idx"]
+    if type(idx) is not int or not 0 <= idx < len(principal) or principal[idx]["hash"] != hasta["hash"]:
+        return ["El bloque final del reporte no está en la cadena principal de este nodo"]
+    propio = generar(cadena, concesion, hasta_idx=idx)
+    ajeno = {k: v for k, v in reporte.items() if k not in ("sellado_por", "firma_sello")}
+    if propio != ajeno:
+        return ["El reporte NO coincide con la cadena de este nodo: omite, reordena o cambia "
+                "eventos o datos"]
+    return []

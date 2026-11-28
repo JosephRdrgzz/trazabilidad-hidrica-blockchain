@@ -13,7 +13,9 @@ import json
 
 from ecdsa import SECP256k1, BadSignatureError, SigningKey, VerifyingKey
 from ecdsa.keys import MalformedPointError
-from ecdsa.util import sigdecode_string, sigencode_string
+from ecdsa.util import sigdecode_string, sigencode_string_canonize
+
+ORDEN = SECP256k1.order
 
 
 # ---------------------------------------------------------------- hash
@@ -57,14 +59,25 @@ def publica_hex(sk):
     return sk.get_verifying_key().to_string("compressed").hex()
 
 
+def es_publica_valida(publica):
+    """True si el texto es una llave pública comprimida válida de secp256k1."""
+    try:
+        VerifyingKey.from_string(bytes.fromhex(publica), curve=SECP256k1)
+        return isinstance(publica, str) and len(publica) == 66
+    except (MalformedPointError, ValueError, TypeError, AssertionError):
+        return False
+
+
 def firmar(sk, mensaje):
     """Firma ECDSA del SHA-256 del mensaje.
 
     El número k se deriva de forma determinista (RFC 6979), que es la defensa
-    que recomienda el curso contra el reúso de k.
+    que recomienda el curso contra el reúso de k. La firma se entrega en forma
+    «canónica» (s ≤ n/2): en ECDSA (r, s) y (r, n−s) valen ambas, y así cada
+    mensaje tiene una sola firma aceptable (sin maleabilidad).
     """
     firma = sk.sign_deterministic(mensaje, hashfunc=hashlib.sha256,
-                                  sigencode=sigencode_string)
+                                  sigencode=sigencode_string_canonize)
     return firma.hex()
 
 
@@ -72,7 +85,11 @@ def verificar_firma(publica, mensaje, firma):
     """True sólo si la firma es válida. Nunca lanza excepción."""
     try:
         vk = VerifyingKey.from_string(bytes.fromhex(publica), curve=SECP256k1)
-        return vk.verify(bytes.fromhex(firma), mensaje, hashfunc=hashlib.sha256,
+        firma = bytes.fromhex(firma)
+        _r, s = sigdecode_string(firma, ORDEN)
+        if s > ORDEN // 2:
+            return False                # forma no canónica: se rechaza
+        return vk.verify(firma, mensaje, hashfunc=hashlib.sha256,
                          sigdecode=sigdecode_string)
     except (BadSignatureError, MalformedPointError, ValueError, TypeError,
             AssertionError):

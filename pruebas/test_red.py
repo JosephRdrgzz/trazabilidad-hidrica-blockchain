@@ -235,7 +235,7 @@ class PruebasSimulador(RedDePrueba):
         self.assertLess(avisos.index("Cuota agotada"), avisos.index("90 %"))
         self.assertIn("Apertura con la cuota agotada", avisos)
         # Agregado particular: el reporte verifica y detecta alteraciones.
-        informe = reporte.generar(self.nodos["joseph"].cadena, CONCESION)
+        informe = reporte.generar(self.nodos["joseph"].cadena, CONCESION, self.ll["nodo-joseph"])
         self.assertEqual(reporte.verificar(informe, self.ctx), [])
         self.assertEqual(reporte.verificar(informe, self.ctx, self.nodos["pinto"].cadena), [])
         trucado = copy.deepcopy(informe)

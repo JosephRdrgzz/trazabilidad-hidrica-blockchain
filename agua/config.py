@@ -8,6 +8,7 @@ No hay base de datos ni servicios externos.
 
 import json
 import os
+import re
 from pathlib import Path
 
 from . import cripto
@@ -16,8 +17,17 @@ ROLES = ("nodo", "autoridad", "auditor", "sensor_valvula", "sensor_caudal",
          "sensor_sabotaje", "sensor_energia")
 
 
+def es_concesion(texto):
+    """Identificador de concesión: mayúsculas, dígitos y guiones (p. ej. CONC-001)."""
+    return isinstance(texto, str) and re.match(r"[A-Z0-9-]{1,32}\Z", texto) is not None
+
+
 def cargar_json(ruta):
-    return json.loads(Path(ruta).read_text(encoding="utf-8"))
+    """Lee un archivo JSON. ValueError si no es JSON válido."""
+    try:
+        return json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except (RecursionError, UnicodeDecodeError):
+        raise ValueError(f"{ruta} no es JSON válido") from None
 
 
 def guardar_json(ruta, objeto):
@@ -53,14 +63,18 @@ def crear_contexto(genesis):
             raise ValueError("red o fecha de creación inválidas")
         autorizados = {}
         for ficha in lista:
+            if not isinstance(ficha.get("nombre"), str) or not ficha["nombre"]:
+                raise ValueError("Hay una llave sin nombre en el génesis")
+            if not cripto.es_publica_valida(ficha["publica"]):
+                raise ValueError(f"La llave pública de {ficha['nombre']} no es válida")
             if ficha["rol"] not in ROLES:
                 raise ValueError(f"Rol desconocido: {ficha['rol']}")
             if ficha["publica"] in autorizados:
                 raise ValueError("Llave pública repetida en el génesis")
-            if ficha["rol"].startswith("sensor_") and not ficha.get("concesion"):
-                raise ValueError(f"El sensor {ficha['nombre']} no tiene concesión")
+            if ficha["rol"].startswith("sensor_") and not es_concesion(ficha.get("concesion")):
+                raise ValueError(f"El sensor {ficha['nombre']} no tiene una concesión válida")
             autorizados[ficha["publica"]] = ficha
-    except (KeyError, TypeError) as error:
+    except (KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"Génesis incompleto: {error}") from None
     return {
         "genesis": genesis,
@@ -100,5 +114,7 @@ def cargar_red(base):
 
 def nombre_de(contexto, publica):
     """Nombre legible de una llave pública (o sus primeros caracteres)."""
+    if not isinstance(publica, str):
+        return "?"
     ficha = contexto["autorizados"].get(publica)
     return ficha["nombre"] if ficha else (publica[:10] + "…" if publica else "génesis")

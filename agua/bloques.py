@@ -9,10 +9,11 @@ objetivo y nonce).
 """
 
 import re
+import secrets
 import time
 
 from . import cripto
-from .reglas import TOLERANCIA_RELOJ      # segundos que un reloj puede ir adelantado
+from .config import es_concesion
 
 # Quién puede emitir cada tipo de transacción (capa de «políticas» del curso:
 # una firma válida no basta, la llave debe tener permiso para ESE tipo).
@@ -41,7 +42,6 @@ ENTERO_MAXIMO = 2 ** 53
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _HEX66 = re.compile(r"[0-9a-f]{66}\Z")
 _HEX128 = re.compile(r"[0-9a-f]{128}\Z")
-_CONCESION = re.compile(r"[A-Z0-9-]{1,32}\Z")
 
 
 def _es_entero(valor, minimo, maximo):
@@ -101,7 +101,7 @@ def validar_forma_tx(tx):
         raise ValueError("Identificador de red inválido")
     if not isinstance(tx["tipo"], str) or tx["tipo"] not in PERMISOS:
         raise ValueError("Tipo de transacción desconocido")
-    if not isinstance(tx["concesion"], str) or not _CONCESION.match(tx["concesion"]):
+    if not es_concesion(tx["concesion"]):
         raise ValueError("Identificador de concesión inválido")
     if not _es_hex(tx["emisor"], _HEX66):
         raise ValueError("Llave del emisor inválida")
@@ -134,8 +134,13 @@ def id_tx(tx):
 
 
 def nonce_nuevo(anterior=0):
-    """Contador creciente: el reloj en milisegundos, siempre mayor al anterior."""
-    return max(int(time.time() * 1000), anterior + 1)
+    """Número que el emisor no ha usado antes.
+
+    Reloj en milisegundos más tres dígitos al azar: aunque la misma llave
+    firme dos transacciones en el mismo milisegundo (o desde dos procesos),
+    no coinciden. Siempre es mayor que `anterior`.
+    """
+    return max(int(time.time() * 1000) * 1000 + secrets.randbelow(1000), anterior + 1)
 
 
 def crear_tx(contexto, tipo, concesion, datos, sk, nonce=None, t=None):
@@ -215,8 +220,12 @@ def hash_bloque(bloque):
 
     Las transacciones entran al hash a través de la raíz de Merkle.
     """
-    return cripto.doble_sha256_hex(base_encabezado(bloque)
-                                   + str(bloque["nonce"]).encode("ascii"))
+    return hash_con_nonce(base_encabezado(bloque), bloque["nonce"])
+
+
+def hash_con_nonce(base, nonce):
+    """Única definición del hash de minado; la usan el minero y el verificador."""
+    return cripto.doble_sha256_hex(base + str(nonce).encode("ascii"))
 
 
 def base_encabezado(bloque):

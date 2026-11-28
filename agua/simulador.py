@@ -69,10 +69,14 @@ class Simulador:
             if not self.energia:
                 self.avisar(f"  (sin energía: {tipo} no se pudo reportar)")
                 return None
-            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
-            tx = bloques.crear_tx(self.contexto, tipo, self.concesion, datos,
-                                  self.llaves[rol], nonce=self.ultimo_nonce)
-            return self._enviar_tx(tx, f"{tipo} {datos if datos else ''}")
+            return self._enviar_tx(self._firmar(rol, tipo, datos),
+                                   f"{tipo} {datos if datos else ''}")
+
+    def _firmar(self, rol, tipo, datos):
+        """Transacción firmada por el sensor `rol`, con un nonce nuevo."""
+        self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
+        return bloques.crear_tx(self.contexto, tipo, self.concesion, datos,
+                                self.llaves[rol], nonce=self.ultimo_nonce)
 
     # ------------------------------------------------------------ acciones manuales
 
@@ -129,8 +133,8 @@ class Simulador:
             if self.tick_automatico and not self.detenido:
                 try:
                     self.tick()
-                except ConnectionError as error:
-                    self.avisar(f"  Se perdió la conexión con el nodo: {error}")
+                except (ConnectionError, ValueError) as error:
+                    self.avisar(f"  El simulador se detuvo: {error}")
                     self.detenido = True
 
     # ------------------------------------------------------------ consulta
@@ -174,12 +178,18 @@ class Simulador:
                 self.avanzar(1)
             elif nombre == "agotar-cuota":
                 self.abrir(100)
+                agotada = False
                 for _ in range(120):
                     self.avanzar(1)
                     datos = self.estado_concesion()
                     if datos and datos["saldo_m3"] == 0:
+                        agotada = True
                         break
-                self.avisar("  La cuota llegó a 0; la válvula sigue abierta dos pasos más:")
+                if agotada:
+                    self.avisar("  La cuota llegó a 0; la válvula sigue abierta dos pasos más:")
+                else:
+                    self.avisar("  La cuota es demasiado grande para agotarla en este escenario "
+                                "(asigna una menor, p. ej. 1000 m³); se continúa:")
                 self.avanzar(2)
                 self.cerrar()
                 self.avanzar(1)
@@ -214,10 +224,8 @@ class Simulador:
         """Cuatro intentos que la cadena debe rechazar."""
         with self.candado:
             self.avisar("  1) Lectura alterada después de firmarla (100 000 L -> 1 L):")
-            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
-            tx = bloques.crear_tx(self.contexto, "ConsumoRegistrado", self.concesion,
-                                  {"litros": 100000, "lpm": 3000},
-                                  self.llaves["sensor_caudal"], nonce=self.ultimo_nonce)
+            tx = self._firmar("sensor_caudal", "ConsumoRegistrado",
+                              {"litros": 100000, "lpm": 3000})
             tx["datos"] = {"litros": 1, "lpm": 3000}
             self._enviar_tx(tx, "ConsumoRegistrado alterado")
 
@@ -227,16 +235,12 @@ class Simulador:
             self._enviar_tx(tx, "ValvulaCerrada de un emisor desconocido")
 
             self.avisar("  3) El caudalímetro intenta asignarse cuota (firma válida, sin permiso):")
-            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
-            tx = bloques.crear_tx(self.contexto, "AsignarCuota", self.concesion,
-                                  {"cuota_m3": 999999, "periodo": "trampa"},
-                                  self.llaves["sensor_caudal"], nonce=self.ultimo_nonce)
+            tx = self._firmar("sensor_caudal", "AsignarCuota",
+                              {"cuota_m3": 999999, "periodo": "trampa"})
             self._enviar_tx(tx, "AsignarCuota firmada por un sensor")
 
             self.avisar("  4) Repetición: se envía dos veces el mismo heartbeat firmado:")
-            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
-            tx = bloques.crear_tx(self.contexto, "Heartbeat", self.concesion, {"energia": True},
-                                  self.llaves["sensor_energia"], nonce=self.ultimo_nonce)
+            tx = self._firmar("sensor_energia", "Heartbeat", {"energia": True})
             self._enviar_tx(tx, "Heartbeat original")
             self._enviar_tx(tx, "Heartbeat repetido")
 

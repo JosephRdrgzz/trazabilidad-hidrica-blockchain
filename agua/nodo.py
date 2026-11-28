@@ -6,9 +6,9 @@ bloque, y cómo se pone al día si estuvo apagada?
 Los tres nodos ejecutan exactamente esta lógica; ninguno es servidor central.
 
 Mensajes entre nodos (p2p_blockchain_matematicas.pdf §12.1):
-  hola / punta        presentarse y anunciar la altura
-  tx / propuesta      difundir una transacción (completa o a falta de cofirma)
-  inv / pedir / bloque anunciar un bloque, pedirlo, enviarlo
+  hola / prueba / punta  presentarse (con reto firmado) y anunciar la punta
+  tx / propuesta         difundir una transacción (completa o a falta de cofirma)
+  inv / pedir / bloque   anunciar un bloque, pedirlo, enviarlo
   pedir_cadena / cadena  ponerse al día
 Regla: todo se VALIDA antes de reenviarse.
 """
@@ -34,15 +34,14 @@ class Nodo:
                  avisar=print, escuchar_en="0.0.0.0"):
         if nombre not in red_config:
             raise ValueError(f"El nodo «{nombre}» no está en config/red.json")
-        ficha = contexto["autorizados"].get(cripto.publica_hex(sk_nodo))
-        if ficha is None or ficha["rol"] != "nodo":
-            raise ValueError("La llave de este nodo no está autorizada en el génesis")
+        self.publica = cripto.publica_hex(sk_nodo)
+        ficha = contexto["autorizados"].get(self.publica)
+        if ficha is None or ficha["rol"] != "nodo" or ficha["nombre"] != f"nodo-{nombre}":
+            raise ValueError(f"La llave no corresponde a «nodo-{nombre}» en el génesis")
         self.nombre = nombre
         self.sk = sk_nodo
-        self.publica = cripto.publica_hex(sk_nodo)
         self.contexto = contexto
         self._avisar = avisar
-        self.bitacora = collections.deque(maxlen=200)
         self.candado = threading.RLock()
         self.cadena = Cadena(contexto)
         self.espera = {}                  # id -> tx lista para minarse (mempool)
@@ -53,19 +52,27 @@ class Nodo:
         self.detenido = False
         self.hay_trabajo = threading.Event()
         self.sk_vigilante = None
+        self.ultimo_nonce = 0
         self.ruta_cadena = Path(base) / "datos" / nombre / "cadena.json"
         self._cargar_cadena()
         pares = {n: d for n, d in red_config.items() if n != nombre}
+        # Llave pública que el génesis asocia a cada par: «nodo-<nombre>».
+        llaves_de_pares = {
+            f["nombre"][len("nodo-"):]: publica
+            for publica, f in contexto["autorizados"].items()
+            if f["rol"] == "nodo" and f["nombre"].startswith("nodo-")}
         self.red = Red(nombre, red_config[nombre][1], pares, contexto["id_red"],
-                       self._hola, self._al_mensaje, self._al_conectar, self.avisar,
-                       escuchar_en)
+                       llaves_de_pares, lambda datos: cripto.firmar(self.sk, datos),
+                       cripto.verificar_firma, lambda: {"punta": self.cadena.punta},
+                       self._al_mensaje, self._al_conectar, self.avisar, escuchar_en)
 
     # ------------------------------------------------------------ utilidades
 
     def avisar(self, texto):
-        linea = time.strftime("%H:%M:%S ") + texto
-        self.bitacora.append(linea)
-        self._avisar(linea)
+        try:
+            self._avisar(time.strftime("%H:%M:%S ") + texto)
+        except (OSError, ValueError, UnicodeError):
+            pass                    # la consola no debe poder tumbar a un hilo del nodo
 
     def _cargar_cadena(self):
         """Al arrancar se valida TODA la copia local antes de usarla."""
@@ -83,6 +90,12 @@ class Nodo:
         self.vistas[ident] = True
         if len(self.vistas) > 20000:
             self.vistas.popitem(last=False)
+
+    def nonce(self):
+        """Nonce nuevo para las transacciones que crea este proceso."""
+        with self.candado:
+            self.ultimo_nonce = bloques.nonce_nuevo(self.ultimo_nonce)
+            return self.ultimo_nonce
 
     # ------------------------------------------------------------ arranque
 
@@ -103,44 +116,50 @@ class Nodo:
 
         Devuelve (aceptada, motivo).
         """
+        de_cliente = origen is None or origen.cliente
         with self.candado:
             try:
-                estado_firmas = bloques.verificar_tx(tx, self.contexto, permitir_parcial=True)
+                bloques.validar_forma_tx(tx)
                 ident = bloques.id_tx(tx)
-                if tx["t"] > time.time() + bloques.TOLERANCIA_RELOJ:
+                if ident in self.espera or ident in self.vistas:
+                    # Repetición exacta: no se procesa dos veces ni se vuelve a
+                    # verificar la firma. Entre nodos es eco normal del chisme.
+                    if de_cliente:
+                        self.avisar(f"[RECHAZADA] transacción repetida {ident[:10]}… (ya se recibió)")
+                    return False, "Transacción repetida: ya se había recibido"
+                estado_firmas = bloques.verificar_tx(tx, self.contexto, permitir_parcial=True)
+                # Los mismos controles valen para propuestas y transacciones completas.
+                if tx["t"] > time.time() + reglas.TOLERANCIA_RELOJ:
                     raise ValueError("La transacción viene del futuro")
+                if time.time() - tx["t"] > self.contexto["vigencia_tx"]:
+                    raise ValueError("Transacción vencida")
+                if tx["nonce"] in self.cadena.estado()["nonces"].get(tx["emisor"], ()):
+                    raise ValueError("Nonce ya usado: transacción repetida")
                 if estado_firmas == "parcial":
-                    if ident in self.propuestas or ident in self.vistas:
+                    if ident in self.propuestas:
                         return False, "Propuesta repetida: ya se había recibido"
                     if len(self.propuestas) >= MAX_ESPERA:
                         raise ValueError("Demasiadas propuestas en espera")
                     self.propuestas[ident] = tx
                     self.avisar(f"[propuesta] {tx['tipo']} {tx['concesion']} espera la firma "
                                 f"del Auditor (id {ident[:10]})")
-                    self.red.difundir({"tipo": "propuesta", "tx": tx}, excepto=origen)
-                    return True, "propuesta en espera de la firma del Auditor"
-                if ident in self.espera or ident in self.vistas:
-                    # Repetición exacta: no se procesa dos veces. Sólo se avisa
-                    # si vino de un cliente (entre nodos es eco normal del chisme).
-                    if origen is None or origen.cliente:
-                        self.avisar(f"[RECHAZADA] transacción repetida {ident[:10]}… (ya se recibió)")
-                    return False, "Transacción repetida: ya se había recibido"
-                if tx["nonce"] in self.cadena.estado()["nonces"].get(tx["emisor"], ()):
-                    raise ValueError("Nonce ya usado: transacción repetida")
-                if time.time() - tx["t"] > self.contexto["vigencia_tx"]:
-                    raise ValueError("Transacción vencida")
-                if len(self.espera) >= MAX_ESPERA:
-                    raise ValueError("Demasiadas transacciones en espera")
+                    resultado = (True, "propuesta en espera de la firma del Auditor")
+                    mensaje = {"tipo": "propuesta", "tx": tx}
+                else:
+                    if len(self.espera) >= MAX_ESPERA:
+                        raise ValueError("Demasiadas transacciones en espera")
+                    self.espera[ident] = tx
+                    self.propuestas.pop(ident, None)
+                    self._recordar(ident)
+                    self.hay_trabajo.set()
+                    resultado = (True, "aceptada; en espera de entrar a un bloque")
+                    mensaje = {"tipo": "tx", "tx": tx}
             except ValueError as error:
-                quien = nombre_de(self.contexto, tx.get("emisor", "")) if isinstance(tx, dict) else "?"
+                quien = nombre_de(self.contexto, tx.get("emisor")) if isinstance(tx, dict) else "?"
                 self.avisar(f"[RECHAZADA] transacción de {quien}: {error}")
                 return False, str(error)
-            self.espera[ident] = tx
-            self.propuestas.pop(ident, None)
-            self._recordar(ident)
-            self.red.difundir({"tipo": "tx", "tx": tx}, excepto=origen)
-            self.hay_trabajo.set()
-            return True, "aceptada; en espera de entrar a un bloque"
+        self.red.difundir(mensaje, excepto=origen)
+        return resultado
 
     def cofirmar(self, prefijo, sk_auditor):
         """El Auditor agrega su firma a una propuesta (acción crítica)."""
@@ -190,104 +209,123 @@ class Nodo:
 
     def _ciclo_minado(self):
         while not self.detenido:
-            plantilla = None
-            with self.candado:
-                if (self.minar_auto or self.minar_una_vez) and self.espera:
-                    plantilla = self._armar_bloque()
+            try:
+                self._minar_un_bloque()
+            except Exception as error:      # el hilo de minado no debe morir en silencio
+                self.avisar(f"[ERROR] en el minado: {error!r}; se reintenta")
+                time.sleep(1)
+
+    def _minar_un_bloque(self):
+        plantilla = None
+        with self.candado:
+            if (self.minar_auto or self.minar_una_vez) and self.espera:
+                plantilla = self._armar_bloque()
             if plantilla is None:
-                self.hay_trabajo.wait(0.5)
-                self.hay_trabajo.clear()
-                continue
-            padre = plantilla["hash_anterior"]
-            # Si llega un bloque de otro nodo, la punta cambia y se abandona.
-            encontrado = minado.minar(
-                plantilla, self.contexto["objetivo"],
-                lambda: self.detenido or self.cadena.punta != padre)
-            if encontrado is None:
-                continue
-            plantilla["nonce"], plantilla["hash"] = encontrado
-            plantilla["firma"] = cripto.firmar(self.sk, bytes.fromhex(plantilla["hash"]))
-            self.minar_una_vez = False
-            self._aceptar_bloque(plantilla)
+                self.minar_una_vez = False       # no hay nada que minar: no queda armado
+        if plantilla is None:
+            self.hay_trabajo.wait(0.5)
+            self.hay_trabajo.clear()
+            return
+        padre = plantilla["hash_anterior"]
+        # Si llega un bloque de otro nodo, la punta cambia y se abandona.
+        encontrado = minado.minar(
+            plantilla, self.contexto["objetivo"],
+            lambda: self.detenido or self.cadena.punta != padre)
+        if encontrado is None:
+            return
+        plantilla["nonce"], plantilla["hash"] = encontrado
+        plantilla["firma"] = cripto.firmar(self.sk, bytes.fromhex(plantilla["hash"]))
+        self.minar_una_vez = False
+        self._aceptar_bloque(plantilla)
 
     # ------------------------------------------------------------ bloques
 
-    def _aceptar_bloque(self, bloque, origen=None, anunciar=True):
+    def _aceptar_bloque(self, bloque, origen=None, anunciar=True, de="minado propio"):
         """Valida un bloque (propio o ajeno) y actualiza cadena y espera."""
+        if origen is not None:
+            de = origen.nombre
+        pedir_a = None
         with self.candado:
             punta_vieja = self.cadena.punta
             try:
                 resultado = self.cadena.agregar(bloque)
             except ValueError as error:
-                de = origen.nombre if origen else "minado propio"
                 self.avisar(f"[BLOQUE RECHAZADO] de {de}: {error}")
                 return "invalido"
-            if resultado == "huerfano":
-                if origen is not None:
-                    self._pedir_cadena(origen)
-                return resultado
             if resultado == "duplicado":
                 return resultado
-            minero = nombre_de(self.contexto, bloque["minero"])
-            if resultado == "rama":
-                self.avisar(f"[BIFURCACIÓN] bloque {bloque['idx']} de {minero} guardado en una "
+            if resultado == "huerfano":
+                pedir_a = origen
+            elif resultado == "rama":
+                self.avisar(f"[BIFURCACIÓN] bloque {bloque['idx']} de "
+                            f"{nombre_de(self.contexto, bloque['minero'])} guardado en una "
                             "rama alterna (no supera el trabajo de la cadena principal)")
-                return resultado
-
-            # Nueva punta. Ancestro común entre la cadena vieja y la nueva.
-            nueva = {b["hash"] for b in self.cadena.principal()}
-            comun = punta_vieja
-            abandonados = []
-            while comun not in nueva:
-                abandonados.append(self.cadena.bloques[comun])
-                comun = self.cadena.bloques[comun]["hash_anterior"]
-            nuevos = []
-            h = bloque["hash"]
-            while h != comun:
-                nuevos.append(self.cadena.bloques[h])
-                h = self.cadena.bloques[h]["hash_anterior"]
-            nuevos.reverse()
-            # Lo de la rama abandonada vuelve a la espera; lo confirmado sale.
-            for viejo in abandonados:
-                for tx in viejo["txs"]:
-                    self.espera[bloques.id_tx(tx)] = tx
-            for nuevo in nuevos:
-                for tx in nuevo["txs"]:
-                    ident = bloques.id_tx(tx)
-                    self.espera.pop(ident, None)
-                    self.propuestas.pop(ident, None)
-                    self._recordar(ident)
-            if abandonados:
-                self.avisar(f"[REORGANIZACIÓN] se adoptó la cadena con más trabajo: se dejan "
-                            f"{len(abandonados)} bloque(s) propios y se adoptan {len(nuevos)}")
-            self.cadena.guardar(self.ruta_cadena)
-            for nuevo in nuevos:
-                self.avisar(f"[bloque {nuevo['idx']}] {nuevo['hash'][:12]}… minado por "
-                            f"{nombre_de(self.contexto, nuevo['minero'])}, "
-                            f"{len(nuevo['txs'])} transacción(es)")
-                for aviso in self.cadena.avisos[nuevo["hash"]]:
-                    self.avisar(f"    {aviso['nivel']} {aviso['concesion']}: {aviso['texto']}")
-            if self.espera:
-                self.hay_trabajo.set()
-        if anunciar:
+            else:
+                self._nueva_punta(bloque, punta_vieja)
+        # La red se usa fuera del candado del nodo.
+        if pedir_a is not None:
+            self._pedir_cadena(pedir_a)
+        elif resultado == "punta" and anunciar:
             self.red.difundir({"tipo": "inv", "hash": bloque["hash"]}, excepto=origen)
         return resultado
 
+    def _nueva_punta(self, bloque, punta_vieja):
+        """La cadena principal cambió: actualiza la espera y guarda en disco."""
+        # Ancestro común entre la cadena vieja y la nueva.
+        nueva = {b["hash"] for b in self.cadena.principal()}
+        comun = punta_vieja
+        abandonados = []
+        while comun not in nueva:
+            abandonados.append(self.cadena.bloques[comun])
+            comun = self.cadena.bloques[comun]["hash_anterior"]
+        nuevos = []
+        h = bloque["hash"]
+        while h != comun:
+            nuevos.append(self.cadena.bloques[h])
+            h = self.cadena.bloques[h]["hash_anterior"]
+        nuevos.reverse()
+        # Lo de la rama abandonada vuelve a la espera; lo confirmado sale.
+        for viejo in abandonados:
+            for tx in viejo["txs"]:
+                self.espera[bloques.id_tx(tx)] = tx
+        for nuevo in nuevos:
+            for tx in nuevo["txs"]:
+                ident = bloques.id_tx(tx)
+                self.espera.pop(ident, None)
+                self.propuestas.pop(ident, None)
+                self._recordar(ident)
+        if abandonados:
+            self.avisar(f"[REORGANIZACIÓN] se adoptó la cadena con más trabajo: se dejan "
+                        f"{len(abandonados)} bloque(s) propios y se adoptan {len(nuevos)}")
+        try:
+            self.cadena.guardar(self.ruta_cadena)
+        except OSError as error:
+            # El bloque ya está en memoria; se volverá a intentar con el siguiente.
+            self.avisar(f"[ERROR] no se pudo guardar la cadena en disco: {error}")
+        for nuevo in nuevos:
+            self.avisar(f"[bloque {nuevo['idx']}] {nuevo['hash'][:12]}… minado por "
+                        f"{nombre_de(self.contexto, nuevo['minero'])}, "
+                        f"{len(nuevo['txs'])} transacción(es)")
+            for aviso in self.cadena.avisos[nuevo["hash"]]:
+                self.avisar(f"    {aviso['nivel']} {aviso['concesion']}: {aviso['texto']}")
+        if self.espera:
+            self.hay_trabajo.set()
+
     # ------------------------------------------------------------ red
 
-    def _hola(self):
-        return {"tipo": "hola", "red": self.contexto["id_red"], "nombre": self.nombre,
-                "altura": self.cadena.altura(), "punta": self.cadena.punta}
-
-    def _pedir_cadena(self, conexion):
+    def _pedir_cadena(self, conexion, desde=None):
+        """Pide los bloques que faltan. `desde`: último bloque ya recibido."""
         with self.candado:
             localizador = self.cadena.localizador()
+        if desde is not None:
+            localizador.insert(0, desde)
         conexion.enviar({"tipo": "pedir_cadena", "localizador": localizador})
 
     def _al_conectar(self, conexion, hola):
         """Al conectar con un par: ponerse al día y compartir lo pendiente."""
+        punta = hola.get("punta")
         with self.candado:
-            desconocida = hola.get("punta") not in self.cadena.bloques
+            desconocida = isinstance(punta, str) and punta not in self.cadena.bloques
             pendientes = list(self.espera.values())
             propuestas = list(self.propuestas.values())
         if desconocida:
@@ -301,26 +339,32 @@ class Nodo:
         """Cada pocos segundos anuncia la punta: así un nodo atrasado se entera."""
         while not self.detenido:
             time.sleep(SEGUNDOS_ANUNCIO)
-            self.red.difundir({"tipo": "punta", "hash": self.cadena.punta})
-            self._vigilar_heartbeat()
-            self._olvidar_propuestas_vencidas()
+            try:
+                self.red.difundir({"tipo": "punta", "hash": self.cadena.punta})
+                self._vigilar_heartbeat()
+                self._olvidar_vencidas()
+            except Exception as error:      # este hilo tampoco debe morir en silencio
+                self.avisar(f"[ERROR] en el ciclo de anuncio: {error!r}")
 
-    def _olvidar_propuestas_vencidas(self):
+    def _olvidar_vencidas(self):
+        """Quita de la espera y de las propuestas lo que ya pasó su vigencia."""
         limite = time.time() - self.contexto["vigencia_tx"]
         with self.candado:
             for ident in [i for i, tx in self.propuestas.items() if tx["t"] < limite]:
                 tx = self.propuestas.pop(ident)
+                self._recordar(ident)
                 self.avisar(f"[propuesta] {tx['tipo']} {ident[:10]} venció sin la firma del Auditor")
+            for ident in [i for i, tx in self.espera.items() if tx["t"] < limite]:
+                del self.espera[ident]
 
     def _al_mensaje(self, conexion, mensaje):
         tipo = mensaje.get("tipo")
         if tipo in ("tx", "propuesta"):
-            aceptada, motivo = self.recibir_tx(mensaje.get("tx"), origen=conexion)
+            tx = mensaje.get("tx")
+            aceptada, motivo = self.recibir_tx(tx, origen=conexion)
             if conexion.cliente:
-                tx = mensaje.get("tx")
-                ident = bloques.id_tx(tx) if aceptada else ""
-                conexion.enviar({"tipo": "resultado", "aceptada": aceptada,
-                                 "motivo": motivo, "id": ident})
+                conexion.enviar({"tipo": "resultado", "aceptada": aceptada, "motivo": motivo,
+                                 "id": bloques.id_tx(tx) if aceptada else ""})
         elif tipo == "pedir_estado":
             conexion.enviar({"tipo": "estado", "estado": self.resumen()})
         elif conexion.cliente:
@@ -335,8 +379,8 @@ class Nodo:
                 else:
                     self._pedir_cadena(conexion)
         elif tipo == "pedir":
+            h = mensaje.get("hash")
             with self.candado:
-                h = mensaje.get("hash")
                 bloque = self.cadena.bloques.get(h) if isinstance(h, str) else None
             if bloque is not None and bloque["idx"] > 0:
                 conexion.enviar({"tipo": "bloque", "bloque": bloque})
@@ -347,21 +391,33 @@ class Nodo:
                 lote = self.cadena.despues_de(mensaje.get("localizador"), LOTE_SINCRONIZACION)
             conexion.enviar({"tipo": "cadena", "bloques": lote})
         elif tipo == "cadena":
-            lote = mensaje.get("bloques")
-            if not isinstance(lote, list):
+            self._recibir_lote(conexion, mensaje.get("bloques"))
+
+    def _recibir_lote(self, conexion, lote):
+        """Bloques que pedimos para ponernos al día."""
+        if not isinstance(lote, list) or not lote:
+            return
+        with self.candado:
+            punta_previa = self.cadena.punta
+        nuevos = 0
+        for bloque in lote:
+            resultado = self._aceptar_bloque(bloque, anunciar=False, de=conexion.nombre)
+            if resultado == "invalido":
+                self.avisar(f"[sincronización] {conexion.nombre} envió un bloque inválido; "
+                            "se ignora el resto")
                 return
-            altura_previa = self.cadena.altura()
-            for bloque in lote:
-                if self._aceptar_bloque(bloque, origen=None, anunciar=False) == "invalido":
-                    self.avisar(f"[sincronización] {conexion.nombre} envió un bloque inválido; "
-                                "se ignora el resto")
-                    return
-            if self.cadena.altura() > altura_previa:
-                self.avisar(f"[sincronización] al día con {conexion.nombre}: "
-                            f"altura {self.cadena.altura()}")
-                self.red.difundir({"tipo": "punta", "hash": self.cadena.punta}, excepto=conexion)
-            if len(lote) == LOTE_SINCRONIZACION:
-                self._pedir_cadena(conexion)
+            if resultado in ("punta", "rama"):
+                nuevos += 1
+        with self.candado:
+            punta, altura = self.cadena.punta, self.cadena.altura()
+        if punta != punta_previa:
+            self.avisar(f"[sincronización] al día con {conexion.nombre}: altura {altura}")
+            self.red.difundir({"tipo": "punta", "hash": punta}, excepto=conexion)
+        # Se pide el siguiente lote a partir del último bloque recibido, y sólo
+        # si este lote aportó algo: así nunca se repite la misma petición.
+        ultimo = lote[-1].get("hash") if isinstance(lote[-1], dict) else None
+        if len(lote) == LOTE_SINCRONIZACION and nuevos > 0 and isinstance(ultimo, str):
+            self._pedir_cadena(conexion, desde=ultimo)
 
     # ------------------------------------------------------------ vigilancia
 
@@ -390,7 +446,8 @@ class Nodo:
                          and ahora - c["ultimo_heartbeat"] > margen]
         for ident, ultimo in atrasadas:
             tx = bloques.crear_tx(self.contexto, "DesconexionSospechosa", ident,
-                                  {"ultimo_heartbeat": ultimo}, self.sk_vigilante)
+                                  {"ultimo_heartbeat": ultimo}, self.sk_vigilante,
+                                  nonce=self.nonce())
             self.recibir_tx(tx)
 
     # ------------------------------------------------------------ resumen
@@ -417,6 +474,6 @@ class Nodo:
                 "concesiones": {ident: reglas.resumen_concesion(c)
                                 for ident, c in estado["concesiones"].items()},
                 "documentos": list(estado["documentos"]),
-                "avisos": self.cadena.avisos_recientes(15),
+                "avisos": self.cadena.avisos_recientes(15, principal),
                 "bloques": ultimos,
             }
