@@ -10,11 +10,12 @@ if [ "$(uname)" = "Darwin" ]; then
   for NOMBRE in joseph vazquez pinto; do
     osascript -e "tell application \"Terminal\" to do script \"cd '$PROYECTO' && sh scripts/arrancar_nodo.sh $NOMBRE --dir demo_local\"" >/dev/null
   done
-  osascript -e "tell application \"Terminal\" to do script \"cd '$PROYECTO' && sleep 8 && sh scripts/arrancar_simulador.sh vazquez --dir demo_local\"" >/dev/null
-  echo "Se abrieron 4 ventanas de Terminal (3 nodos y el simulador)."
+  osascript -e "tell application \"Terminal\" to do script \"cd '$PROYECTO' && sleep 8 && sh scripts/arrancar_panel.sh vazquez --dir demo_local\"" >/dev/null
+  echo "Se abrieron 4 ventanas de Terminal (3 nodos y el panel)."
 else
   echo "Abre 4 terminales en $PROYECTO y ejecuta una orden en cada una:"
   for NOMBRE in joseph vazquez pinto; do echo "  sh scripts/arrancar_nodo.sh $NOMBRE --dir demo_local"; done
-  echo "  sh scripts/arrancar_simulador.sh vazquez --dir demo_local"
+  echo "  sh scripts/arrancar_panel.sh vazquez --dir demo_local"
 fi
-echo "Páginas de estado: http://127.0.0.1:7001  7002  7003"
+echo "Explorador de cada nodo: http://127.0.0.1:7001  7002  7003"
+echo "Panel de control:        http://127.0.0.1:8002"

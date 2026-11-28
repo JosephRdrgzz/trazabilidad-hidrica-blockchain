@@ -119,7 +119,10 @@ class Simulador:
             self.acumulado_l += litros
             self.reportar("sensor_caudal", "ConsumoRegistrado", {"litros": litros, "lpm": lpm})
         if self.ticks % TICKS_ENTRE_HEARTBEATS == 0 and self.energia:
-            self.reportar("sensor_energia", "Heartbeat", {"energia": True})
+            # Antes de que exista la cuota no hay nada que vigilar: se evita
+            # llenar la espera de latidos que la cadena descartaría.
+            if self.estado_concesion() is not None:
+                self.reportar("sensor_energia", "Heartbeat", {"energia": True})
 
     def avanzar(self, ticks):
         for _ in range(ticks):

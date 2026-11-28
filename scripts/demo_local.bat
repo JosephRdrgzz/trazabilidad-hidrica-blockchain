@@ -7,6 +7,7 @@ if not exist demo_local\config\genesis.json (
 )
 for %%N in (joseph vazquez pinto) do start "nodo %%N" cmd /k .venv\Scripts\python -m agua nodo --nombre %%N --dir demo_local
 timeout /t 8 >nul
-start "simulador" cmd /k .venv\Scripts\python -m agua simulador --nodo vazquez --dir demo_local
-echo Se abrieron 4 ventanas (3 nodos y el simulador).
-echo Paginas de estado: http://127.0.0.1:7001  7002  7003
+start "panel" cmd /k .venv\Scripts\python -m agua panel --nodo vazquez --dir demo_local
+echo Se abrieron 4 ventanas (3 nodos y el panel).
+echo Explorador de cada nodo: http://127.0.0.1:7001  7002  7003
+echo Panel de control:        http://127.0.0.1:8002

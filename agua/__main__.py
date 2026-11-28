@@ -4,7 +4,8 @@
   genesis                         arma config/genesis.json con las llaves públicas
   preparar-demo                   crea TODO para probar 3 nodos en una sola computadora
   nodo --nombre N                 arranca un nodo (consola + página web)
-  simulador --nodo N              simulador de válvula y sensores
+  simulador --nodo N              simulador de válvula y sensores (por teclado)
+  panel --nodo N                  lo mismo con botones, más Autoridad y Auditor
   shamir repartir|verificar|recuperar   técnica adicional
   verificar-reporte ARCHIVO       verifica un reporte sin tener la cadena
 
@@ -16,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import consola, llaves, reporte, shamir, simulador, web
+from . import consola, llaves, panel, reporte, shamir, simulador, web
 from .config import (ROLES, cargar_contexto, cargar_json, cargar_red, crear_contexto,
                      es_concesion, guardar_json)
 from .cripto import generar_llave
@@ -90,7 +91,8 @@ def cmd_preparar_demo(a):
     print("Abre tres terminales y en cada una:")
     for nombre in NODOS_DEMO:
         print(f"  python -m agua nodo --nombre {nombre} --dir {base}")
-    print(f"Y en una cuarta:  python -m agua simulador --nodo vazquez --dir {base}")
+    print(f"Y en una cuarta:  python -m agua panel --nodo vazquez --dir {base}")
+    print("Explorador: http://127.0.0.1:7001 (7002, 7003)   Panel: http://127.0.0.1:8002")
 
 
 def cmd_nodo(a):
@@ -107,9 +109,9 @@ def cmd_nodo(a):
     if not a.sin_web:
         try:
             web.iniciar(nodo, puerto + 1000)
-            print(f"Página de estado: http://127.0.0.1:{puerto + 1000}")
+            print(f"Explorador de bloques: http://127.0.0.1:{puerto + 1000}")
         except (OSError, OverflowError) as error:
-            print(f"No se pudo abrir la página de estado: {error}")
+            print(f"No se pudo abrir el explorador de bloques: {error}")
     try:
         if a.sin_consola:
             while True:
@@ -151,6 +153,42 @@ def cmd_simulador(a):
         raise ValueError(f"Se perdió la conexión con el nodo: {error}") from None
     finally:
         cliente.cerrar()
+
+
+def cmd_panel(a):
+    contexto = cargar_contexto(a.dir)
+    red = cargar_red(a.dir)
+    if a.nodo not in red:
+        raise ValueError(f"«{a.nodo}» no está en config/red.json")
+    contrasena = llaves.pedir_contrasena("Contraseña de los keystores de esta computadora: ")
+
+    def abrir_si_existe(nombre):
+        ruta = llaves.ruta_keystore(a.dir, nombre)
+        return llaves.abrir_keystore(ruta, contrasena) if ruta.exists() else None
+
+    sensores = {rol: abrir_si_existe(rol.replace("_", "-")) for rol in simulador.SENSORES}
+    if any(sk is None for sk in sensores.values()):
+        sensores = None                 # faltan llaves de sensor: sin esos mandos
+    sk_autoridad, sk_auditor = abrir_si_existe("autoridad"), abrir_si_existe("auditor")
+    if not sensores and sk_autoridad is None and sk_auditor is None:
+        raise ValueError("En esta computadora no hay llaves de sensores, Autoridad ni Auditor")
+    puerto = a.puerto or red[a.nodo][1] + 2000
+    try:
+        tablero = panel.crear(contexto, "127.0.0.1", red[a.nodo][1], a.concesion, sensores,
+                              sk_autoridad, sk_auditor, a.semilla, a.tick)
+        panel.iniciar(tablero, puerto)
+    except (OSError, OverflowError) as error:
+        raise ValueError(f"No se pudo iniciar el panel (¿está encendido el nodo «{a.nodo}» "
+                         f"en esta computadora?): {error}") from None
+    mandos = [texto for texto, hay in (("sensores", sensores), ("Autoridad", sk_autoridad),
+                                       ("Auditor", sk_auditor)) if hay]
+    print(f"Panel de control: http://127.0.0.1:{puerto}   (mandos: {', '.join(mandos)})")
+    print("Deja esta ventana abierta. Ctrl+C para cerrar el panel.")
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        print()
 
 
 def _ficha_de_llave(a, publica):
@@ -251,6 +289,14 @@ def main(argumentos=None):
     s.add_argument("--semilla", type=int, default=2026)
     s.add_argument("--tick", type=float, default=2.0, help="segundos reales por paso")
     s.set_defaults(funcion=cmd_simulador)
+
+    s = sub.add_parser("panel", parents=[comun], help="panel web con botones")
+    s.add_argument("--nodo", required=True, help="nombre del nodo LOCAL al que se conecta")
+    s.add_argument("--concesion", default=CONCESION_DEMO)
+    s.add_argument("--puerto", type=int, help="puerto del panel (por omisión, el del nodo + 2000)")
+    s.add_argument("--semilla", type=int, default=2026)
+    s.add_argument("--tick", type=float, default=2.0, help="segundos reales por paso")
+    s.set_defaults(funcion=cmd_panel)
 
     s = sub.add_parser("shamir", parents=[comun], help="repartir o recuperar una llave")
     s.add_argument("accion", choices=["repartir", "verificar", "recuperar"])

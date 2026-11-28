@@ -18,6 +18,7 @@ Todo está hecho en Python con lo visto en el curso. No hay nube, ni servidor ce
 | Técnica adicional | Shamir 2-de-3 con verificación de Feldman | `agua/shamir.py` |
 | Agregado particular | Reporte de cumplimiento verificable, sellado por el nodo | `agua/reporte.py` |
 | Entradas | Simulador de válvula y 4 sensores | `agua/simulador.py` |
+| Pantallas | Explorador de bloques y panel de control | `agua/web.py`, `agua/panel.py` |
 
 ---
 
@@ -49,19 +50,89 @@ scripts\instalar.bat
 
 El instalador crea un entorno `.venv` e instala las dos únicas dependencias (`ecdsa` y `pycryptodome`).
 
-Comprobar que todo funciona (71 pruebas, unos 30 segundos; abren sockets reales en `127.0.0.1`):
+> En los ejemplos se escribe `python -m agua ...`. Usa el Python del entorno: `.venv/bin/python` en macOS, `.venv\Scripts\python` en Windows, o los scripts de `scripts/`.
+
+---
+
+## Cómo probar
+
+Cuatro niveles, del más simple al más completo. Hagan los tres primeros cada quien por su cuenta **antes** del ensayo en red.
+
+### A. Pruebas automáticas en Mac
 
 ```bash
 sh scripts/pruebas.sh
 ```
 
-En Windows: `scripts\pruebas.bat`
+Debe terminar con `Ran 81 tests` y `OK` (unos 40 segundos). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
 
-> En los ejemplos se escribe `python -m agua ...`. Usa el Python del entorno: `.venv/bin/python` en macOS, `.venv\Scripts\python` en Windows, o los scripts de `scripts/`.
+Qué cubren: criptografía y Merkle, keystore, reglas de la concesión, bifurcaciones, tres nodos reales (réplica, nodo que regresa, bloque alterado), simulador, Shamir, las 21 regresiones de la auditoría y las dos pantallas.
+
+### B. Pruebas automáticas en Windows
+
+En el símbolo del sistema, dentro de la carpeta del proyecto:
+
+```bat
+scripts\instalar.bat
+scripts\pruebas.bat
+```
+
+Mismo resultado esperado: `Ran 81 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
+
+Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat` y el manejo de sockets en Windows se escribieron en macOS y este es su primer uso real.
+
+### C. Ensayo local: 3 nodos en una sola máquina
+
+1. Arrancar todo (la primera vez pide una contraseña de 8+ caracteres para las llaves de prueba; luego cada ventana la pide):
+
+   ```bash
+   sh scripts/demo_local.sh
+   ```
+
+   En Windows: `scripts\demo_local.bat`. Se abren 4 ventanas: tres nodos y el panel.
+
+2. Abrir en el navegador:
+   - Exploradores: <http://127.0.0.1:7001>, <http://127.0.0.1:7002>, <http://127.0.0.1:7003>
+   - Panel: <http://127.0.0.1:8002>
+
+3. En el **panel**: «Proponer cuota» (1000 m³). En el explorador no pasa nada todavía: falta la cofirma. Luego «Cofirmar (Auditor)». ✔ Aparece el bloque 1 y la concesión en `EN_REGLA_CERRADA`.
+4. «Abrir válvula» al 60 %. ✔ `EXTRAYENDO` y el saldo baja cada pocos segundos. «Cerrar válvula».
+5. Los cuatro botones de **transacción alterada**. ✔ Cuatro líneas rojas `RECHAZO` con su motivo; el saldo no cambia.
+6. «Sabotaje: imán». ✔ `ALERTA_INTEGRIDAD` en los tres exploradores.
+7. En cualquier explorador, entrar a un bloque. ✔ Seis comprobaciones y todas las firmas en verde.
+8. Comparar los tres exploradores. ✔ Misma altura y mismo último hash; en «Pares conectados», `misma cadena`.
+9. En la consola de un nodo: `verificar` (✔ archivo íntegro), `alterar-bloque 2`, `verificar` (✔ lista de problemas), `salir` y volver a arrancarlo (✔ `ARCHIVO LOCAL RECHAZADO` y se recupera de los pares).
+
+Para empezar de cero, cerrar todo y borrar la carpeta `demo_local/`.
+
+### D. Ensayo en red real (Mac + 2 Windows)
+
+Preparación, una sola vez: secciones 3.1 a 3.5 (llaves de cada quien, génesis común, IP, firewall, conectividad).
+
+Arranque: cada quien su nodo (`scripts/arrancar_nodo`), y quien tenga llaves de sensor, Autoridad o Auditor, su panel (`scripts/arrancar_panel NOMBRE`). Cada panel muestra sólo los mandos de las llaves que hay en esa computadora.
+
+**Checklist** — marquen cada punto sólo cuando lo vean en las tres pantallas:
+
+- [ ] **Conexión.** `pares` en cada consola lista a los otros dos. En el explorador, «Pares conectados» muestra dos filas.
+- [ ] **Cuota con dos firmas.** Joseph propone (panel o `asignar-cuota CONC-001 1000`); no se mina nada. JP Pinto cofirma; aparece el bloque en los tres.
+- [ ] **Mismo último hash en los 3 nodos.** Con el simulador corriendo un minuto, luego «Cerrar válvula» y esperar a que «en espera» sea 0. El «último hash» del encabezado del explorador es **idéntico** en las tres computadoras (léanlo en voz alta: los primeros y los últimos 6 caracteres). También sirve `cadena 1` en cada consola.
+- [ ] **Nodo que se desconecta y se pone al día.** JP Vazquez escribe `salir` en su nodo. Los otros dos siguen: Joseph ejecuta `anclar CONC-001 titulo.pdf` dos veces y ven crecer la altura. JP Vazquez arranca de nuevo: debe ver `bloques cargados y verificados`, luego `[sincronización] al día con ...`, y su último hash vuelve a coincidir.
+- [ ] **Bifurcación resuelta.**
+  1. Joseph: `reactivar CONC-001 prueba` (o cualquier propuesta) y espera a verla en `propuestas` de JP Pinto.
+  2. JP Pinto: `aislar`, luego `cofirmar ID`. Su nodo mina **solo** un bloque.
+  3. Joseph: `anclar CONC-001 titulo.pdf`, esperar el bloque, y otra vez. Joseph y JP Vazquez avanzan **dos** bloques.
+  4. Comparar exploradores: JP Pinto tiene otro último hash y una altura menor. **Eso es la bifurcación.**
+  5. JP Pinto: `reconectar`. Debe aparecer `[REORGANIZACIÓN] se adoptó la cadena con más trabajo`.
+  6. Unos segundos después la transacción de JP Pinto aparece en un bloque nuevo y los tres tienen el mismo último hash.
+- [ ] **Datos alterados.** Cuatro botones de transacción alterada (JP Vazquez): cuatro `RECHAZO`. `alterar-bloque N` + `verificar` + reiniciar el nodo: `ARCHIVO LOCAL RECHAZADO` y recuperación.
+- [ ] **Shamir.** `shamir repartir`, mover el keystore de la Autoridad, `shamir recuperar` con una parte (falla) y con dos (funciona); la llave recuperada firma un `anclar`.
+- [ ] **Reporte.** `reporte CONC-001 reporte.json` en una máquina, pasar el archivo a otra, `verificar-reporte reporte.json`: verifica y coincide con la cadena.
+
+Anoten cuánto tarda en promedio un bloque y cuántas bifurcaciones espontáneas vieron: van en el reporte técnico. Si los bloques salen muy seguidos (menos de 3 s) o muy lentos (más de 20 s), cambien `--bits` al crear el génesis (sección 6).
 
 ---
 
-## 2. Probar todo en una sola computadora (modo respaldo)
+## 2. Modo respaldo: todo en una sola computadora
 
 Sirve para ensayar y como plan B si la red falla el día de la presentación.
 
@@ -73,13 +144,15 @@ sh scripts/demo_local.sh
 
 Windows: `scripts\demo_local.bat`
 
-La primera vez pide una contraseña (mínimo 8 caracteres) y crea la carpeta `demo_local/` con 9 keystores cifrados, el génesis y la red en los puertos 6001–6003. Después abre tres nodos y el simulador; cada ventana pide esa contraseña.
+La primera vez pide una contraseña (mínimo 8 caracteres) y crea la carpeta `demo_local/` con 9 keystores cifrados, el génesis y la red en los puertos 6001–6003. Después abre tres nodos y el panel; cada ventana pide esa contraseña.
 
-Páginas de estado: <http://127.0.0.1:7001>, <http://127.0.0.1:7002>, <http://127.0.0.1:7003>.
+Exploradores: <http://127.0.0.1:7001>, <http://127.0.0.1:7002>, <http://127.0.0.1:7003>. Panel: <http://127.0.0.1:8002>.
+
+Los pasos están en «Cómo probar», apartado C. Todo lo que hacen los botones se puede hacer también por consola:
 
 1. En la consola de **joseph**: `asignar-cuota CONC-001 1000`
 2. En la consola de **pinto**: `propuestas` y luego `cofirmar ID`
-3. En el **simulador**: `escenario normal`
+3. Simulador por teclado (en vez del panel): `sh scripts/arrancar_simulador.sh vazquez --dir demo_local` y `escenario normal`
 4. En cualquier nodo: `estado`
 
 ---
@@ -189,13 +262,13 @@ scripts\arrancar_nodo.bat pinto
 
 Deben aparecer líneas `[red] conectado con ...`. El comando `pares` lista a los otros dos, y `estado` muestra la misma punta en los tres.
 
-En la computadora de JP Vazquez, en otra ventana, el simulador:
+En otra ventana, cada quien su panel (muestra sólo los mandos de las llaves que tiene esa computadora):
 
 ```bat
-scripts\arrancar_simulador.bat vazquez
+scripts\arrancar_panel.bat vazquez
 ```
 
-Página de estado de cada quien: <http://127.0.0.1:7001>.
+Explorador de cada quien: <http://127.0.0.1:7001>. Panel: <http://127.0.0.1:8001>. (JP Vazquez puede usar en su lugar el simulador por teclado: `scripts\arrancar_simulador.bat vazquez`.)
 
 ---
 
@@ -221,7 +294,12 @@ Página de estado de cada quien: <http://127.0.0.1:7001>.
 
 Las acciones críticas (`asignar-cuota`, `suspender`, `reactivar`) necesitan **dos firmas**: la Autoridad propone y el Auditor cofirma. Sin la segunda firma no entran a ningún bloque.
 
-### Simulador
+### Pantallas
+
+- **Explorador de bloques** (lo abre cada nodo): lista de bloques con hash, hash previo y nonce; detalle de cada bloque con sus comprobaciones; cada transacción con sus firmas y si son válidas; estado de las concesiones; pares con su altura. Se recarga sola cada 3 s. Sólo lectura.
+- **Panel de control** (`python -m agua panel --nodo N`): botones para los sensores, los escenarios, las acciones de Autoridad y Auditor, y cuatro botones de transacción alterada.
+
+### Simulador por teclado
 
 Modo manual: `abrir N`, `cerrar`, `sabotaje [carcasa|magnetico]`, `cortar`, `restaurar`, `fuga LITROS`, `estado`.
 
@@ -260,10 +338,10 @@ Sólo necesita `config/genesis.json`.
 ## 5. Estructura
 
 ```
-agua/        código (14 módulos, comentados en español)
-pruebas/     71 pruebas con unittest (21 son de regresión de la auditoría)
+agua/        código (15 módulos, comentados en español)
+pruebas/     81 pruebas con unittest (21 de regresión de la auditoría, 10 de las pantallas)
 config/      genesis.json, publicas/, red.ejemplo.json
-scripts/     instalar, arrancar_nodo, arrancar_simulador, demo_local, pruebas (.sh y .bat)
+scripts/     instalar, arrancar_nodo, arrancar_panel, arrancar_simulador, demo_local, pruebas (.sh y .bat)
 llaves/      keystores cifrados            (no se sube)
 datos/       copia local de la cadena      (no se sube)
 ```

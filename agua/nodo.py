@@ -53,6 +53,7 @@ class Nodo:
         self.hay_trabajo = threading.Event()
         self.sk_vigilante = None
         self.ultimo_nonce = 0
+        self.info_pares = {}              # nombre -> (altura, punta) que anunció cada par
         self.ruta_cadena = Path(base) / "datos" / nombre / "cadena.json"
         self._cargar_cadena()
         pares = {n: d for n, d in red_config.items() if n != nombre}
@@ -63,7 +64,8 @@ class Nodo:
             if f["rol"] == "nodo" and f["nombre"].startswith("nodo-")}
         self.red = Red(nombre, red_config[nombre][1], pares, contexto["id_red"],
                        llaves_de_pares, lambda datos: cripto.firmar(self.sk, datos),
-                       cripto.verificar_firma, lambda: {"punta": self.cadena.punta},
+                       cripto.verificar_firma,
+                       lambda: {"punta": self.cadena.punta, "altura": self.cadena.altura()},
                        self._al_mensaje, self._al_conectar, self.avisar, escuchar_en)
 
     # ------------------------------------------------------------ utilidades
@@ -135,6 +137,9 @@ class Nodo:
                     raise ValueError("Transacción vencida")
                 if tx["nonce"] in self.cadena.estado()["nonces"].get(tx["emisor"], ()):
                     raise ValueError("Nonce ya usado: transacción repetida")
+                if any(otra["emisor"] == tx["emisor"] and otra["nonce"] == tx["nonce"]
+                       for otra in self.espera.values()):
+                    raise ValueError("Nonce ya usado por otra transacción en espera")
                 if estado_firmas == "parcial":
                     if ident in self.propuestas:
                         return False, "Propuesta repetida: ya se había recibido"
@@ -266,7 +271,7 @@ class Nodo:
         if pedir_a is not None:
             self._pedir_cadena(pedir_a)
         elif resultado == "punta" and anunciar:
-            self.red.difundir({"tipo": "inv", "hash": bloque["hash"]}, excepto=origen)
+            self.red.difundir(self._anuncio("inv"), excepto=origen)
         return resultado
 
     def _nueva_punta(self, bloque, punta_vieja):
@@ -313,6 +318,16 @@ class Nodo:
 
     # ------------------------------------------------------------ red
 
+    def _anuncio(self, tipo):
+        """Mensaje «inv» o «punta»: mi último bloque y mi altura."""
+        with self.candado:
+            return {"tipo": tipo, "hash": self.cadena.punta, "altura": self.cadena.altura()}
+
+    def _anotar_par(self, nombre, altura, punta):
+        """Recuerda la altura que anunció un par (para el explorador)."""
+        if type(altura) is int and isinstance(punta, str) and 0 <= altura < 2 ** 53:
+            self.info_pares[nombre] = (altura, punta[:64])
+
     def _pedir_cadena(self, conexion, desde=None):
         """Pide los bloques que faltan. `desde`: último bloque ya recibido."""
         with self.candado:
@@ -324,6 +339,7 @@ class Nodo:
     def _al_conectar(self, conexion, hola):
         """Al conectar con un par: ponerse al día y compartir lo pendiente."""
         punta = hola.get("punta")
+        self._anotar_par(conexion.nombre, hola.get("altura"), punta)
         with self.candado:
             desconocida = isinstance(punta, str) and punta not in self.cadena.bloques
             pendientes = list(self.espera.values())
@@ -340,7 +356,7 @@ class Nodo:
         while not self.detenido:
             time.sleep(SEGUNDOS_ANUNCIO)
             try:
-                self.red.difundir({"tipo": "punta", "hash": self.cadena.punta})
+                self.red.difundir(self._anuncio("punta"))
                 self._vigilar_heartbeat()
                 self._olvidar_vencidas()
             except Exception as error:      # este hilo tampoco debe morir en silencio
@@ -367,10 +383,17 @@ class Nodo:
                                  "id": bloques.id_tx(tx) if aceptada else ""})
         elif tipo == "pedir_estado":
             conexion.enviar({"tipo": "estado", "estado": self.resumen()})
+        elif tipo == "pedir_propuesta":
+            # El panel del Auditor necesita la transacción completa para cofirmarla.
+            ident = mensaje.get("id")
+            with self.candado:
+                tx = self.propuestas.get(ident) if isinstance(ident, str) else None
+            conexion.enviar({"tipo": "propuesta", "tx": tx})
         elif conexion.cliente:
             conexion.enviar({"tipo": "error", "motivo": "mensaje no permitido a clientes"})
         elif tipo in ("inv", "punta"):
             h = mensaje.get("hash")
+            self._anotar_par(conexion.nombre, mensaje.get("altura"), h)
             with self.candado:
                 falta = isinstance(h, str) and h not in self.cadena.bloques
             if falta:
@@ -412,7 +435,7 @@ class Nodo:
             punta, altura = self.cadena.punta, self.cadena.altura()
         if punta != punta_previa:
             self.avisar(f"[sincronización] al día con {conexion.nombre}: altura {altura}")
-            self.red.difundir({"tipo": "punta", "hash": punta}, excepto=conexion)
+            self.red.difundir(self._anuncio("punta"), excepto=conexion)
         # Se pide el siguiente lote a partir del último bloque recibido, y sólo
         # si este lote aportó algo: así nunca se repite la misma petición.
         ultimo = lote[-1].get("hash") if isinstance(lote[-1], dict) else None
@@ -452,6 +475,15 @@ class Nodo:
 
     # ------------------------------------------------------------ resumen
 
+    def _detalle_pares(self):
+        """Pares conectados con la altura y la punta que anunciaron."""
+        detalle = []
+        for nombre in self.red.nombres_conectados():
+            altura, punta = self.info_pares.get(nombre, (None, ""))
+            detalle.append({"nombre": nombre, "altura": altura, "punta": punta,
+                            "misma_punta": punta == self.cadena.punta})
+        return detalle
+
     def resumen(self):
         """Fotografía del nodo para la consola, la página web y el simulador."""
         with self.candado:
@@ -466,6 +498,7 @@ class Nodo:
                 "altura": self.cadena.altura(),
                 "punta": self.cadena.punta,
                 "pares": self.red.nombres_conectados(),
+                "pares_detalle": self._detalle_pares(),
                 "aislado": self.red.aislado,
                 "minado_automatico": self.minar_auto,
                 "en_espera": len(self.espera),
