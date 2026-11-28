@@ -88,10 +88,11 @@ def cmd_preparar_demo(a):
     guardar_json(base / "config" / "red.json", {"nodos": {
         nombre: {"host": "127.0.0.1", "puerto": 6001 + i} for i, nombre in enumerate(NODOS_DEMO)}})
     print(f"Demo local lista en «{base}»: 9 keystores cifrados, génesis y red (puertos 6001–6003).")
-    print("Abre tres terminales y en cada una:")
+    print("Si usaste scripts/demo_local, las 4 ventanas se abren solas: escribe en cada una")
+    print("esta misma contraseña. Para abrirlas a mano, una orden por terminal:")
     for nombre in NODOS_DEMO:
-        print(f"  python -m agua nodo --nombre {nombre} --dir {base}")
-    print(f"Y en una cuarta:  python -m agua panel --nodo vazquez --dir {base}")
+        print(f"  sh scripts/arrancar_nodo.sh {nombre} --dir {base}      (Windows: scripts\\arrancar_nodo.bat ...)")
+    print(f"  sh scripts/arrancar_panel.sh vazquez --dir {base}")
     print("Explorador: http://127.0.0.1:7001 (7002, 7003)   Panel: http://127.0.0.1:8002")
 
 
