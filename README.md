@@ -13,10 +13,10 @@ Todo está hecho en Python con lo visto en el curso. No hay nube, ni servidor ce
 | Integridad de transacciones | Árbol de Merkle | `agua/cripto.py` |
 | Clave privada protegida | PBKDF2 + AES-GCM | `agua/llaves.py` |
 | Consenso | PoW, cadena con más trabajo acumulado | `agua/minado.py`, `agua/cadena.py` |
-| Red de 3 nodos | Sockets TCP, JSON por líneas | `agua/red.py`, `agua/nodo.py` |
+| Red de 3 nodos | Sockets TCP, JSON por líneas, saludo con reto firmado | `agua/red.py`, `agua/nodo.py` |
 | «Contrato inteligente» | Reglas y máquina de estados | `agua/reglas.py` |
 | Técnica adicional | Shamir 2-de-3 con verificación de Feldman | `agua/shamir.py` |
-| Agregado particular | Reporte de cumplimiento verificable | `agua/reporte.py` |
+| Agregado particular | Reporte de cumplimiento verificable, sellado por el nodo | `agua/reporte.py` |
 | Entradas | Simulador de válvula y 4 sensores | `agua/simulador.py` |
 
 ---
@@ -49,7 +49,7 @@ scripts\instalar.bat
 
 El instalador crea un entorno `.venv` e instala las dos únicas dependencias (`ecdsa` y `pycryptodome`).
 
-Comprobar que todo funciona (50 pruebas, unos 25 segundos; abren sockets reales en `127.0.0.1`):
+Comprobar que todo funciona (71 pruebas, unos 30 segundos; abren sockets reales en `127.0.0.1`):
 
 ```bash
 sh scripts/pruebas.sh
@@ -239,7 +239,7 @@ Escenarios: `normal`, `agotar-cuota`, `sabotaje`, `desconexion`, `tx-alterada`.
 python -m agua shamir repartir --llave autoridad
 ```
 
-Crea 3 archivos en `llaves/partes/`, cada uno cifrado con la contraseña de su custodio. Con 2 se recupera:
+Crea 3 archivos en `llaves/partes/`, cada uno cifrado con la contraseña de su custodio (cada custodio teclea la suya). Con 2 se recupera:
 
 ```bash
 python -m agua shamir recuperar --llave autoridad llaves/partes/autoridad.parte-1.json llaves/partes/autoridad.parte-3.json
@@ -261,7 +261,7 @@ Sólo necesita `config/genesis.json`.
 
 ```
 agua/        código (14 módulos, comentados en español)
-pruebas/     50 pruebas con unittest
+pruebas/     71 pruebas con unittest (21 son de regresión de la auditoría)
 config/      genesis.json, publicas/, red.ejemplo.json
 scripts/     instalar, arrancar_nodo, arrancar_simulador, demo_local, pruebas (.sh y .bat)
 llaves/      keystores cifrados            (no se sube)
@@ -276,6 +276,7 @@ Cada nodo guarda su cadena en `datos/NOMBRE/cadena.json`. Al arrancar la valida 
 
 | Síntoma | Causa y arreglo |
 |---|---|
+| `se rechazó a alguien que decía ser «X» sin poder probarlo` | La llave `nodo-X` de esa computadora no es la del génesis (se regeneraron llaves). Hay que rehacer el génesis con las llaves actuales, los tres. |
 | `se rechazó una conexión de otra red` | Los génesis no son iguales. Todos hagan `git pull`; nadie debe volver a ejecutar `genesis`. |
 | No aparece `conectado con ...` | Firewall o IP. Ver 3.4 y 3.5. En redes de campus, usar hotspot. |
 | `Contraseña incorrecta o archivo alterado` | Contraseña equivocada (no hay forma de recuperarla; para la Autoridad existe Shamir). |
@@ -288,4 +289,5 @@ Cada nodo guarda su cadena en `datos/NOMBRE/cadena.json`. Al arrancar la valida 
 
 - **Oráculo:** la cadena garantiza que una lectura no cambió después de firmarse, no que el sensor dijera la verdad. Aquí los sensores son simulados; en la realidad haría falta hardware sellado y auditoría.
 - **Red pequeña:** con tres nodos, uno solo puede reunir la mayoría del cómputo. Lo acota que sólo minan nodos listados en el génesis, pero entonces parte de la confianza es organizacional.
-- **Código didáctico:** no es de tiempo constante ni está auditado profesionalmente; el tráfico entre nodos va firmado pero no cifrado.
+- **Código didáctico:** no es de tiempo constante ni está auditado profesionalmente (sólo con IA); el tráfico entre nodos va firmado pero no cifrado.
+- **Reporte:** sin un nodo a la mano no se puede saber si quien lo emitió omitió eventos.
