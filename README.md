@@ -64,7 +64,7 @@ Cuatro niveles, del más simple al más completo. Hagan los tres primeros cada q
 sh scripts/pruebas.sh
 ```
 
-Debe terminar con `Ran 94 tests` y `OK` (cerca de un minuto). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
+Debe terminar con `Ran 99 tests` y `OK` (cerca de un minuto). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
 
 Qué cubren: criptografía y Merkle, keystore, reglas de la concesión, bifurcaciones, tres nodos reales (réplica, nodo que regresa, bloque alterado), simulador, Shamir, las 21 regresiones de la auditoría y las dos pantallas.
 
@@ -77,7 +77,7 @@ scripts\instalar.bat
 scripts\pruebas.bat
 ```
 
-Mismo resultado esperado: `Ran 94 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
+Mismo resultado esperado: `Ran 99 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
 
 Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat` y el manejo de sockets en Windows se escribieron en macOS y este es su primer uso real.
 
@@ -98,14 +98,14 @@ Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat`
 3. En el **panel** (tablero con la toma de agua dibujada): «Proponer cuota» (1000 m³). En el explorador no pasa nada todavía: falta la cofirma. Luego «Cofirmar (Auditor)». ✔ Aparece el bloque 1 y la concesión en `EN_REGLA_CERRADA`.
 4. «Abrir válvula» al 60 %. ✔ En el dibujo gira el volante, corre el agua y gira el rotor; el estado pasa a `EXTRAYENDO` y el saldo baja cada pocos segundos. «Cerrar válvula».
 5. Los cuatro botones de **transacción alterada**. ✔ Cuatro líneas rojas `RECHAZO` con su motivo; el saldo no cambia.
-6. «Acercar un imán» y «Abrir la carcasa». ✔ Se ven en el dibujo y aparece `ALERTA_INTEGRIDAD` en los tres exploradores. «Cortar energía»: los sensores se apagan y dejan de reportar aunque el agua siga corriendo.
+6. «Imán en el medidor». ✔ Se ve en el dibujo y aparece `ALERTA_INTEGRIDAD` en los tres exploradores; «Quitar imán» (el mismo botón) limpia el dibujo pero no la alerta. «Corte de energía»: los sensores dejan de reportar y a los ~15 s el Auditor firma la desconexión; «Restaurar energía» entrega lo extraído a oscuras. «Llenar tanque» agota la cuota sin infracción; «Extraer cantidad» después de eso sí es infracción.
 7. En cualquier explorador, entrar a un bloque. ✔ Seis comprobaciones y todas las firmas en verde.
 8. Comparar los tres exploradores. ✔ Misma altura y mismo último hash; en «Pares conectados», `misma cadena`.
 9. En la consola de un nodo: `verificar` (✔ archivo íntegro), `alterar-bloque 2`, `verificar` (✔ lista de problemas), `salir` y volver a arrancarlo (✔ `ARCHIVO LOCAL RECHAZADO` y se recupera de los pares).
 
 Para volver a la cadena vacía sin cerrar nada: botón **«Reiniciar cadena (volver a Génesis)»** en la barra «Controles de demo» del tablero (o `reiniciar-cadena` en la consola de un nodo). Para empezar totalmente de cero (llaves nuevas), cerrar todo y borrar la carpeta `demo_local/`.
 
-El detalle de cada botón y las dos rutas de demostración (operación normal y anomalías) están en el manual de uso.
+El detalle de cada botón y los recorridos (caminos felices F1–F4 e infelices I1–I6) están en el manual de uso.
 
 ### D. Ensayo en red real (Mac + 2 Windows)
 
@@ -306,7 +306,7 @@ Las acciones críticas (`asignar-cuota`, `suspender`, `reactivar`) necesitan **d
 
 ### Simulador por teclado
 
-Modo manual: `abrir N`, `cerrar`, `sabotaje [carcasa|magnetico]`, `quitar [carcasa|magnetico]` (cierra la carcasa o retira el imán; la alerta en la cadena sigue), `cortar`, `restaurar`, `fuga LITROS`, `estado`.
+Modo manual: `abrir N`, `cerrar`, `sabotaje [carcasa|magnetico]`, `quitar [carcasa|magnetico]` (cierra la carcasa o retira el imán; la alerta en la cadena sigue), `cortar`, `restaurar`, `fuga LITROS`, `extraer M3`, `llenar`, `estado`.
 
 Modo automático, reproducible con la misma semilla:
 
@@ -344,7 +344,7 @@ Sólo necesita `config/genesis.json`.
 
 ```
 agua/        código (15 módulos, comentados en español)
-pruebas/     94 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas, 10 del modo demo)
+pruebas/     99 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas, 15 del modo demo)
 config/      genesis.json, publicas/, red.ejemplo.json
 scripts/     instalar, arrancar_nodo, arrancar_panel, arrancar_simulador, demo_local, pruebas (.sh y .bat)
 llaves/      keystores cifrados            (no se sube)
