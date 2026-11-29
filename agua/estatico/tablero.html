@@ -277,6 +277,9 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
   </div>
 </div>
 
+<div class="panel" style="padding:10px 16px"><span class="rotulo">Resultado del último botón</span>
+  <span id="t-resultado" class="mono" style="margin-left:10px">—</span></div>
+
 <div class="rejilla fila2">
   <div class="panel">
     <div class="actor"><div class="sello" style="background:var(--agua)">CC</div><div>
@@ -290,20 +293,24 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
         <button data-a="abrir" data-c="apertura" title="Vuelve a firmar ValvulaAbierta con el nuevo porcentaje">Ajustar flujo</button>
         <button data-a="cerrar" title="El sensor de válvula firma ValvulaCerrada">Cerrar válvula</button>
         <div class="pista">Abrir o ajustar: empieza a correr agua, el caudalímetro reporta cada pocos segundos y el saldo baja. Cerrar: se detiene el flujo.</div></div>
+      <div class="accion"><button class="agua" data-a="llenar" title="Abre, registra exactamente el saldo restante y cierra">Llenar tanque (lo autorizado)</button>
+        <div class="pista">Camino feliz en un clic: extrae justo el saldo que la cadena aún autoriza. Termina en CUOTA AGOTADA, sin infracciones.</div></div>
+      <div class="accion"><input type="number" id="f-extraer_m3" value="1000" min="1"> <span class="mono">m³</span>
+        <button data-a="extraer" data-c="extraer_m3" title="Abre, el caudalímetro firma esa cantidad y cierra">Extraer cantidad</button>
+        <div class="pista">Extrae de golpe la cantidad indicada. Si es más de lo que queda de saldo, la cadena anota la infracción por exceso de cuota.</div></div>
 
-      <div class="grupo peligro">Escenarios de sabotaje / anomalía</div>
-      <div class="accion"><button class="rojo" id="b-carcasa" data-a="sabotaje" data-x="causa=carcasa">Sabotaje físico: abrir carcasa</button>
-        <button class="rojo" id="b-iman" data-a="sabotaje" data-x="causa=magnetico">Imán en el medidor</button>
-        <div class="pista">Simula abrir la caja sellada o colocar un imán para alterar el caudalímetro. El sensor anti-sabotaje lo firma: ALERTA DE INTEGRIDAD. El mismo botón sirve después para cerrar la carcasa o quitar el imán: eso no se firma y NO borra la alerta de la cadena (sólo CONAGUA + Auditor al reactivar).</div></div>
-      <div class="accion"><button class="rojo" data-a="bypass">Bypass (flujo con válvula cerrada)</button>
-        <div class="pista">Simula sacar agua por un desvío mientras la válvula marca CERRADA. El caudalímetro la mide: los dos sensores se contradicen.</div></div>
-      <div class="accion"><button class="rojo" data-a="alterada" data-x="clase=monto">Manipular lectura (output alterado)</button>
-        <div class="pista">Simula cambiar una lectura ya firmada (100 000 L → 1 L) antes de enviarla. La firma deja de coincidir: el nodo la rechaza.</div></div>
+      <div class="grupo peligro">Incumplimientos</div>
+      <div class="accion"><button class="rojo" id="b-iman" data-a="sabotaje" data-x="causa=magnetico">Imán en el medidor</button>
+        <div class="pista">Coloca un imán para alterar el caudalímetro. El sensor anti-sabotaje lo firma: ALERTA DE INTEGRIDAD. El mismo botón sirve después para quitarlo: eso no se firma y NO borra la alerta de la cadena (sólo CONAGUA + Auditor al reactivar).</div></div>
       <div class="accion"><button class="rojo" data-a="cortar">Corte de energía / desconexión</button>
         <button data-a="restaurar">Restaurar energía</button>
-        <div class="pista">Simula apagar los sensores para operar sin reportar. Tras <span id="t-intervalo">40</span> s sin heartbeat, el Auditor reporta la desconexión.</div></div>
-      <div class="accion"><button class="rojo" data-a="escenario" data-x="nombre=agotar-cuota">Dejar válvula abierta (exceso de cuota)</button>
-        <div class="pista">Abre al 100 % y no cierra: agota el saldo, sigue extrayendo sin permiso y luego intenta reabrir. Cada exceso queda como infracción.</div></div>
+        <div class="pista">Apaga los sensores para operar sin reportar. Tras <span id="t-intervalo">15</span> s sin heartbeat, el Auditor reporta la desconexión. Al volver la luz, el caudalímetro entrega lo que se extrajo a oscuras.</div></div>
+      <div class="grupo peligro">Pruebas de verificación · la red debe rechazarlas</div>
+      <div class="accion" id="m-alteradas"><button class="rojo" data-a="alterada" data-x="clase=monto" title="Cambia la lectura después de firmarla">Manipular lectura</button>
+        <button class="rojo" data-a="alterada" data-x="clase=firma" title="Cambia un dígito de la firma">Firma inválida</button>
+        <button class="rojo" data-a="alterada" data-x="clase=emisor" title="Firma con una llave que no está en el génesis">Emisor no autorizado</button>
+        <button class="rojo" data-a="alterada" data-x="clase=nonce" title="Dos transacciones distintas con el mismo nonce">Nonce repetido</button>
+        <div class="pista">Cuatro trampas: una lectura cambiada después de firmarla (100 000 L → 1 L), una firma alterada, un sensor pirata y una repetición. Ninguna entra a la cadena: cada nodo las rechaza al verificar.</div></div>
       <div class="nota" id="t-escenario" style="color:var(--aviso)"></div>
       <div id="t-rechazo" class="alerta mono" style="min-height:34px"></div>
     </div>
@@ -317,8 +324,11 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
     <div id="m-autoridad">
       <div class="accion"><input type="number" id="f-m3" value="10000" min="1"><button class="agua" data-a="cuota" data-c="m3" title="CONAGUA firma AsignarCuota; queda como propuesta">Proponer cuota (m³)</button>
         <div class="pista">Propone el volumen autorizado. No vale hasta que el Auditor cofirma: son dos firmas.</div></div>
-      <div class="accion"><input type="text" id="f-ruta" placeholder="ruta del PDF (vacío = título de ejemplo)"><button data-a="anclar" data-c="ruta" title="CONAGUA firma AnclarDocumento con el SHA-256 del archivo">Sellar título (PDF)</button>
-        <div class="pista">Guarda en la cadena la huella SHA-256 del título. El PDF no sale de esta computadora.</div></div>
+      <div class="accion"><input type="file" id="f-archivo" accept="application/pdf,.pdf">
+        <button data-doc="sellar" title="CONAGUA firma AnclarDocumento con el SHA-256 del archivo">Sellar título (PDF)</button>
+        <button data-doc="verificar" title="Recalcula el SHA-256 del archivo y lo busca en la cadena">Verificar PDF</button>
+        <div class="pista">Elige el PDF del título. A la cadena sólo van su nombre y su huella SHA-256, firmados por CONAGUA; el archivo no se guarda ni sale de esta computadora. Sin archivo elegido se sella el título de ejemplo. «Verificar» comprueba si un PDF es idéntico al sellado: con un solo byte cambiado, no coincide.</div>
+        <div id="t-documentos" class="mono nota"></div></div>
       <div class="accion"><input type="text" id="f-motivo" placeholder="motivo"><button class="rojo" data-a="suspender" data-c="motivo" title="CONAGUA firma Suspender; queda como propuesta">Suspender</button><button data-a="reactivar" data-c="motivo" title="CONAGUA firma Reactivar; queda como propuesta">Reactivar</button>
         <div class="pista">Suspender bloquea la operación normal. Reactivar la restablece y limpia las alertas. Ambas necesitan la cofirma del Auditor.</div></div>
     </div>
@@ -335,13 +345,6 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
     <div class="nota oculto" id="n-auditor">Esta computadora no tiene la llave del Auditor: sólo puede ver las propuestas.</div>
     <div class="grupo">Vigilancia del heartbeat</div>
     <div class="pista" id="t-vigilancia">—</div>
-    <div class="grupo">Otras pruebas de rechazo</div>
-    <div id="m-alteradas">
-      <button class="rojo" data-a="alterada" data-x="clase=firma" title="Cambia un dígito de la firma">Firma inválida</button>
-      <button class="rojo" data-a="alterada" data-x="clase=emisor" title="Firma con una llave que no está en el génesis">Emisor no autorizado</button>
-      <button class="rojo" data-a="alterada" data-x="clase=nonce" title="Dos transacciones distintas con el mismo nonce">Nonce repetido</button>
-      <div class="pista">Tres trampas más que cualquier nodo debe rechazar al verificar.</div>
-    </div>
   </div>
 </div>
 
@@ -351,8 +354,6 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
   <div class="accion" id="m-reiniciar"><button class="rojo" data-a="reiniciar" data-confirmar="¿Borrar la cadena en TODOS los nodos y volver al génesis?">Reiniciar cadena (volver a Génesis)</button>
     <div class="pista">Los tres nodos borran su cadena y su lista de espera y empiezan de cero. Las llaves no cambian.</div></div>
   <div class="nota oculto" id="n-reiniciar" style="flex:1">El reinicio sólo existe en redes de demostración (génesis creado con <span class="mono">preparar-demo</span> o <span class="mono">--demo</span>).</div>
-  <div class="accion" id="m-reparar"><button data-a="reparar">Reparar equipo físico</button>
-    <div class="pista">Sella la carcasa y quita el imán en el dibujo. La alerta en la cadena no se borra: la quita CONAGUA al reactivar.</div></div>
   <div class="accion" id="m-normal"><button data-a="escenario" data-x="nombre=normal">Escenario normal automático</button>
     <div class="pista">Abre al 50 %, extrae unos pasos y cierra, con lecturas reproducibles.</div></div>
 </div>
@@ -428,6 +429,21 @@ document.addEventListener("click", ev => {
   if (boton.dataset.id) datos.set("id", boton.dataset.id);
   fetch("/accion", {method: "POST", body: datos}).then(actualizar).catch(() => {});
 });
+// Sellar o verificar un PDF: el navegador sube sus bytes al panel de esta
+// misma computadora, que calcula el SHA-256 con Python.
+document.addEventListener("click", ev => {
+  const boton = ev.target.closest("button[data-doc]");
+  if (!boton) return;
+  const archivo = $("f-archivo").files[0];
+  if (!archivo) {
+    if (boton.dataset.doc === "verificar") { $("t-resultado").textContent = "Elige primero el PDF que quieres verificar."; return; }
+    const datos = new URLSearchParams({codigo: CODIGO, accion: "anclar", desde: "tablero", ruta: ""});
+    fetch("/accion", {method: "POST", body: datos}).then(actualizar).catch(() => {});
+    return;
+  }
+  const destino = "/documento?" + new URLSearchParams({codigo: CODIGO, accion: boton.dataset.doc, nombre: archivo.name});
+  fetch(destino, {method: "POST", body: archivo}).then(actualizar).catch(() => {});
+});
 
 // ------------------------------------------------------------ paquetes (transacciones viajando)
 function lanzarPaquete(evento) {
@@ -488,7 +504,6 @@ function dibujarPlanta(f, c, bypass) {
   $("v-caja").style.fill = violada ? "#ff5d6c" : "#5fae80";
   $("iman").setAttribute("opacity", f.iman_cerca ? 1 : 0);
   // los dos botones de sabotaje son reversibles: poner / quitar
-  alternar("b-carcasa", f.carcasa_abierta, "Sabotaje físico: abrir carcasa", "Cerrar carcasa");
   alternar("b-iman", f.iman_cerca, "Imán en el medidor", "Quitar imán");
   // energía y latido
   $("rayo").setAttribute("fill", f.energia ? "var(--aviso)" : "#3a4658");
@@ -616,8 +631,14 @@ async function actualizar() {
     if (mando) mando.classList.toggle("oculto", !hay);
     if (nota) nota.classList.toggle("oculto", hay);
   }
-  $("m-alteradas").classList.toggle("oculto", !d.mandos.sensores);
-  $("f-ruta").title = "Vacío = " + d.titulo_ejemplo;
+  // resultado del último botón (también los «No se pudo», que no son transacciones)
+  const ultimo = d.bitacora[0] || "—";
+  $("t-resultado").textContent = ultimo;
+  $("t-resultado").style.color = /RECHAZO|No se pudo|Se perdió/.test(ultimo) ? "var(--mal)" : "";
+  const sellados = d.cadena ? d.cadena.documentos.filter(x => x.concesion === d.concesion) : [];
+  if (cambio("documentos", sellados))
+    $("t-documentos").replaceChildren(...sellados.map(x =>
+      el("div", "", `✔ sellado: ${x.nombre} · SHA-256 ${x.sha256.slice(0, 16)}… · ${hora(x.t)}`)));
   $("planta").parentElement.classList.toggle("oculto", !d.mandos.sensores);
   $("t-vivo").classList.toggle("mal", !d.cadena);
   if (d.cadena) dibujarCadena(d);
@@ -625,14 +646,14 @@ async function actualizar() {
   if (d.fisico) dibujarPlanta(d.fisico, c, d.bypass);
   // barra de demo y vigilancia del Auditor
   $("m-reiniciar").classList.toggle("oculto", !d.demo); $("n-reiniciar").classList.toggle("oculto", d.demo);
-  $("m-reparar").classList.toggle("oculto", !d.mandos.sensores); $("m-normal").classList.toggle("oculto", !d.mandos.sensores);
-  $("t-intervalo").textContent = d.intervalo_heartbeat + 10;
+  $("m-normal").classList.toggle("oculto", !d.mandos.sensores);
+  $("t-intervalo").textContent = d.margen_vigilancia;
   if (!c) $("t-vigilancia").textContent = "Empieza cuando la concesión tenga cuota.";
   else {
     const hace = Math.max(0, Math.round(Date.now() / 1000 - c.ultimo_heartbeat));
     $("t-vigilancia").textContent = (d.mandos.auditor ? "Este panel vigila por el Auditor. " : "") +
       `Último heartbeat registrado en la cadena hace ${hace} s` +
-      (c.desconexion_reportada ? " · DESCONEXIÓN YA REPORTADA" : ` (se reporta a los ${d.intervalo_heartbeat + 10} s).`);
+      (c.desconexion_reportada ? " · DESCONEXIÓN YA REPORTADA" : ` (se reporta a los ${d.margen_vigilancia} s).`);
     $("t-vigilancia").style.color = c.desconexion_reportada || hace > d.intervalo_heartbeat ? "var(--mal)" : "";
   }
   dibujarEventos(d.eventos);

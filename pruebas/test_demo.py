@@ -4,8 +4,11 @@ import json
 import socket
 import time
 import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
 
-from agua import bloques, minado, panel
+from agua import bloques, minado, panel, reglas
 from agua.cadena import Cadena
 
 from .ayudas import CONCESION, SENSORES, crear_mundo, esperar, minar_bloque, puertos_libres, tx, tx_cuota
@@ -184,13 +187,113 @@ class PruebasPanelDemo(RedDePrueba):
         pagina = pedir(self.url + "/")[1]
         for texto in ("CONAGUA", "Autoridad Reguladora", "Coca-Cola", "Empresa Concesionaria",
                       "Auditor Ambiental Independiente", "Controles de demo",
-                      "Reiniciar cadena (volver a Génesis)", "Bypass (flujo con válvula cerrada)",
-                      "Manipular lectura (output alterado)", "Corte de energía / desconexión",
-                      "Dejar válvula abierta (exceso de cuota)", "Sellar título (PDF)",
+                      "Reiniciar cadena (volver a Génesis)", "Imán en el medidor",
+                      "Manipular lectura", "Corte de energía / desconexión",
+                      "Llenar tanque (lo autorizado)", "Extraer cantidad", "Sellar título (PDF)",
+                      "Verificar PDF", "Resultado del último botón", "Firma inválida",
                       "TANQUE COCA-COLA", "Escenario ficticio con fines académicos"):
             self.assertIn(texto, pagina)
         self.assertGreaterEqual(pagina.count('class="pista"'), 12)       # micro-instrucciones
+        # El tablero sólo ofrece el imán; los otros sabotajes siguen en /clasico y la consola.
+        for texto in ("abrir carcasa", "Bypass (flujo", "Dejar válvula abierta"):
+            self.assertNotIn(texto, pagina)
+        self.assertIn("Sabotaje: abrir carcasa", pedir(self.url + "/clasico")[1])
         self.assertTrue(self.api()["demo"])
+
+    def subir(self, accion, nombre, contenido, codigo=None):
+        """Sube un archivo al panel como lo hace el navegador (el cuerpo son sus bytes)."""
+        consulta = urllib.parse.urlencode({"accion": accion, "nombre": nombre,
+                                           "codigo": self.tablero.codigo if codigo is None else codigo})
+        peticion = urllib.request.Request(f"{self.url}/documento?{consulta}", data=contenido)
+        try:
+            with urllib.request.urlopen(peticion, timeout=10) as respuesta:
+                return respuesta.status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    def test_sellar_y_verificar_un_pdf_subido_desde_el_navegador(self):
+        from agua import cripto
+        self.cuota_por_el_panel(10000)
+        titulo = b"%PDF-1.4 titulo de concesion de prueba"
+        self.assertEqual(self.subir("sellar", "C:\\Users\\yo\\titulo.pdf", titulo), 200)
+        self.assertTrue(esperar(lambda: self.nodos["pinto"].cadena.estado()["documentos"]))
+        documento = self.nodos["pinto"].cadena.estado()["documentos"][0]
+        # A la cadena sólo van el nombre (sin la carpeta) y la huella.
+        self.assertEqual((documento["nombre"], documento["sha256"]),
+                         ("titulo.pdf", cripto.sha256_hex(titulo)))
+        self.assertTrue(esperar(lambda: self.api()["cadena"]["documentos"]))
+        # Verificar: el mismo archivo coincide; con un byte distinto, no.
+        self.assertEqual(self.subir("verificar", "copia.pdf", titulo), 200)
+        self.assertIn("«copia.pdf» ES el documento sellado", self.api()["bitacora"][0])
+        self.assertEqual(self.subir("verificar", "trucado.pdf", titulo + b"!"), 200)
+        self.assertIn("NO coincide", self.api()["bitacora"][0])
+        # Errores: quedan a la vista en «Resultado del último botón».
+        self.assertEqual(self.subir("sellar", "vacio.pdf", b""), 200)
+        self.assertIn("No se pudo: El archivo está vacío", self.api()["bitacora"][0])
+        self.assertEqual(self.subir("sellar", "x.pdf", titulo, codigo="otro"), 403)
+        self.assertEqual(len(self.nodos["pinto"].cadena.estado()["documentos"]), 1)
+
+    def test_llenar_el_tanque_y_despues_excederse(self):
+        self.cuota_por_el_panel(100)
+        # Camino feliz: extraer justo lo autorizado no es infracción.
+        self.apretar("llenar")
+        self.apretar("llenar")                  # doble clic: no debe extraer dos veces
+        # Según si el primer bloque ya se minó, el segundo clic se frena por una
+        # razón o por la otra; lo que importa es que no extrae de nuevo.
+        self.assertTrue("todavía no entra a un bloque" in self.bitacora()
+                        or "La cuota ya está agotada" in self.bitacora())
+        self.assertTrue(esperar(lambda: self.sin_pendientes() and self.concesion()["saldo_l"] == 0
+                                and self.concesion()["valvula"] == 0))
+        concesion = self.concesion()
+        self.assertEqual((concesion["infracciones"], concesion["alertas"]), (0, []))
+        self.assertEqual(reglas.nombre_estado(concesion), "CUOTA_AGOTADA")
+        self.apretar("llenar")
+        self.assertIn("La cuota ya está agotada", self.bitacora())
+        self.assertEqual(self.concesion()["infracciones"], 0)
+        # Camino infeliz: seguir extrayendo queda escrito como infracción.
+        self.apretar("extraer", extraer_m3="5")
+        self.assertTrue(esperar(lambda: self.concesion()["infracciones"] == 2))
+        avisos = " ".join(a["texto"] for a in self.nodos["pinto"].cadena.avisos_recientes(50))
+        self.assertIn("Apertura con la cuota agotada", avisos)
+        self.assertIn("Extracción de 5000 L por encima de la cuota", avisos)
+        self.apretar("extraer", extraer_m3="cero")
+        self.assertIn("debe ser un número entero", self.bitacora())
+
+    def test_extraer_mas_que_el_saldo_es_exceso_de_cuota(self):
+        self.cuota_por_el_panel(100)
+        self.apretar("extraer", extraer_m3="130")
+        self.assertTrue(esperar(lambda: self.concesion()["saldo_l"] == 0
+                                and self.concesion()["infracciones"] == 1))
+        avisos = " ".join(a["texto"] for a in self.nodos["pinto"].cadena.avisos_recientes(50))
+        self.assertIn("Extracción de 30000 L por encima de la cuota", avisos)
+
+    def test_lo_extraido_durante_el_apagon_se_reporta_al_volver_la_luz(self):
+        self.cuota_por_el_panel(1_000_000)
+        sim = self.tablero.simulador
+        self.apretar("cortar")
+        self.apretar("abrir", apertura="50")            # a oscuras: nadie lo reporta
+        self.assertTrue(esperar(lambda: sim.pendiente_l > 0))
+        self.assertEqual((self.concesion()["saldo_l"], self.concesion()["valvula"]),
+                         (1_000_000_000, 0))
+        self.apretar("restaurar")
+        self.assertEqual(sim.pendiente_l, 0)            # el caudalímetro ya lo entregó
+        self.assertTrue(esperar(lambda: self.concesion()["valvula"] == 50
+                                and self.concesion()["saldo_l"] < 1_000_000_000))
+        # Ese caudal llegó cuando la cadena aún tenía la válvula por cerrada.
+        self.assertTrue(any("con la válvula cerrada" in a for a in self.concesion()["alertas"]))
+        atrasado = [e for e in self.api()["eventos"]
+                    if e["tipo"] == "ConsumoRegistrado" and e["datos"]["lpm"] == 0]
+        self.assertEqual(len(atrasado), 1)
+
+    def test_el_heartbeat_de_la_demo_es_mas_rapido(self):
+        from agua import __main__ as principal
+        from agua.simulador import Simulador
+        self.assertEqual((principal.HEARTBEAT_DEMO, principal.HEARTBEAT_REAL), (10, 30))
+        llaves = {rol: self.ll[rol] for rol in SENSORES}
+        for intervalo, ticks, margen in ((10, 2, 15), (30, 4, 40)):
+            ctx = dict(self.ctx, intervalo_heartbeat=intervalo)
+            self.assertEqual(Simulador(ctx, None, llaves, CONCESION).ticks_entre_heartbeats, ticks)
+            self.assertEqual(panel.Panel(ctx, None, CONCESION).margen_vigilancia, margen)
 
     def test_bypass_sellar_titulo_y_reinicio_desde_el_panel(self):
         self.cuota_por_el_panel(10000)

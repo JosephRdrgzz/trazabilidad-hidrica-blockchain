@@ -51,6 +51,10 @@ def _elegir_bits(bits, segundos):
     return elegidos
 
 
+HEARTBEAT_REAL = 30     # segundos sin latido que la cadena tolera
+HEARTBEAT_DEMO = 10     # en la demostración, para no esperar: se detecta en ~15 s
+
+
 def _armar_genesis(base, bits, forzar=False, demo=False):
     ruta = Path(base) / "config" / "genesis.json"
     if ruta.exists() and not forzar:
@@ -59,7 +63,8 @@ def _armar_genesis(base, bits, forzar=False, demo=False):
     if not fichas:
         raise ValueError("No hay llaves públicas en config/publicas/")
     genesis = {"red": "agua-v1", "creado": int(time.time()), "bits_dificultad": bits,
-               "intervalo_heartbeat": 30, "max_tx_bloque": 50,
+               "intervalo_heartbeat": HEARTBEAT_DEMO if demo else HEARTBEAT_REAL,
+               "max_tx_bloque": 50,
                "vigencia_tx": 3600, "autorizados": fichas}
     if demo:
         genesis["red"] = "agua-demo"

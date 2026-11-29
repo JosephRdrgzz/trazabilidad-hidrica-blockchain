@@ -25,7 +25,7 @@ import time
 from . import bloques, cripto
 
 SENSORES = ("sensor_valvula", "sensor_caudal", "sensor_sabotaje", "sensor_energia")
-TICKS_ENTRE_HEARTBEATS = 4
+TICKS_ENTRE_HEARTBEATS = 4      # tope; con un intervalo corto (demo) el latido es más seguido
 ESCENARIOS = ("normal", "agotar-cuota", "sabotaje", "iman-oculto", "desconexion", "tx-alterada")
 
 
@@ -54,6 +54,15 @@ class Simulador:
         self.ultimo_nonce = 0
         self.tick_automatico = False
         self.detenido = False
+        # Al menos dos latidos por intervalo de vigilancia, para que un bloque
+        # lento no parezca una desconexión.
+        self.ticks_entre_heartbeats = max(1, min(
+            TICKS_ENTRE_HEARTBEATS, int(contexto["intervalo_heartbeat"] / (2.5 * segundos_por_tick))))
+        # Con la energía cortada el medidor mecánico sigue contando: esto es lo
+        # extraído sin reportar, que se entrega de golpe al volver la luz.
+        self.pendiente_l = 0
+        self.apertura_reportada = 0         # lo último que el sensor de válvula logró reportar
+        self.llenado, self.t_llenado = None, 0.0    # último «llenar» (contra el doble clic)
         # Lo que «se vería» en el equipo físico (lo usa el tablero visual)
         self.lpm_actual = 0                 # caudal instantáneo
         self.carcasa_abierta = False
@@ -80,6 +89,10 @@ class Simulador:
             respuesta = self._enviar_tx(tx, f"{tipo} {datos if datos else ''}")
             if tipo == "Heartbeat":
                 self.ultimo_latido = time.time()
+            elif tipo == "ValvulaAbierta":
+                self.apertura_reportada = datos["apertura"]
+            elif tipo == "ValvulaCerrada":
+                self.apertura_reportada = 0
             if self.al_enviar is not None:
                 self.al_enviar(rol, tx, respuesta)
             return respuesta
@@ -142,9 +155,68 @@ class Simulador:
         self.avisar("  Energía cortada: los sensores dejan de reportar (ni heartbeat).")
 
     def restaurar_energia(self):
+        """Vuelve la luz: los sensores se ponen al día con lo que pasó a oscuras.
+
+        El caudalímetro entrega de golpe lo que su contador mecánico acumuló
+        sin poder reportar, y el sensor de válvula reenvía su posición si
+        cambió. Si durante el apagón se abrió la válvula, ese caudal llega
+        cuando la cadena todavía la tiene por cerrada: queda como alerta.
+        """
         self.energia = True
         self.avisar("  Energía restaurada.")
-        return self.reportar("sensor_energia", "Heartbeat", {"energia": True})
+        respuesta = self.reportar("sensor_energia", "Heartbeat", {"energia": True})
+        if self.pendiente_l > 0:
+            litros, self.pendiente_l = self.pendiente_l, 0
+            self.avisar(f"  El caudalímetro reporta {litros / 1000:.1f} m³ extraídos sin energía:")
+            self.reportar("sensor_caudal", "ConsumoRegistrado", {"litros": litros, "lpm": 0})
+        if self.apertura != self.apertura_reportada:
+            if self.apertura > 0:
+                self.reportar("sensor_valvula", "ValvulaAbierta", {"apertura": self.apertura})
+            else:
+                self.reportar("sensor_valvula", "ValvulaCerrada", {})
+        return respuesta
+
+    def extraer(self, litros):
+        """Extrae de golpe `litros`: abre, el caudalímetro los registra y cierra.
+
+        Sirve para llegar rápido a un punto de la demostración. Si `litros`
+        supera el saldo, la cadena anota la infracción por exceso de cuota.
+        Si la válvula ya estaba abierta sólo se registra el consumo.
+        """
+        if litros < 1:
+            raise ValueError("La cantidad debe ser de al menos 1 litro")
+        if not self.energia:
+            raise ValueError("Sin energía los sensores no pueden reportar la extracción")
+        # Si estaba cerrada, el sensor de válvula firma la apertura y el cierre,
+        # pero `self.apertura` no se toca: así el paso automático del tiempo no
+        # cuela una lectura de más mientras dura esta extracción.
+        estaba_cerrada = self.apertura == 0
+        if estaba_cerrada:
+            self.reportar("sensor_valvula", "ValvulaAbierta", {"apertura": 100})
+        self.acumulado_l += litros
+        respuesta = self.reportar("sensor_caudal", "ConsumoRegistrado",
+                                  {"litros": litros, "lpm": self.caudal_maximo_lpm})
+        if estaba_cerrada:
+            self.reportar("sensor_valvula", "ValvulaCerrada", {})
+        return respuesta
+
+    def llenar(self):
+        """Camino feliz: extrae exactamente el saldo que la cadena aún autoriza."""
+        datos = self.estado_concesion()
+        if datos is None:
+            raise ValueError("La concesión aún no tiene cuota asignada")
+        saldo_l = round(datos["saldo_m3"] * 1000)
+        if saldo_l == 0:
+            raise ValueError("La cuota ya está agotada: no queda saldo autorizado")
+        # Dos clics seguidos: el saldo de la cadena no baja hasta que se mina
+        # el bloque; repetir ahora extraería el doble y sería un exceso.
+        if self.llenado == saldo_l and time.time() - self.t_llenado < 20:
+            raise ValueError("La extracción anterior todavía no entra a un bloque; "
+                             "espera unos segundos")
+        respuesta = self.extraer(saldo_l)
+        if respuesta and respuesta.get("aceptada"):
+            self.llenado, self.t_llenado = saldo_l, time.time()
+        return respuesta
 
     def bypass(self, litros=20000):
         """Toma clandestina: agua por un desvío mientras la válvula sigue cerrada.
@@ -169,6 +241,9 @@ class Simulador:
         self.iman_cerca = False
         self.ultimo_latido = 0.0
         self.bypass_hasta = 0.0
+        self.pendiente_l = 0
+        self.apertura_reportada = 0
+        self.llenado, self.t_llenado = None, 0.0
 
     def fuga(self, litros):
         """Caudal medido con la válvula cerrada: inconsistencia entre sensores."""
@@ -180,14 +255,17 @@ class Simulador:
     def tick(self):
         """Avanza un paso de tiempo simulado."""
         self.ticks += 1
-        if self.apertura > 0 and self.energia:
+        if self.apertura > 0:
             ruido = self.azar.uniform(0.95, 1.05)
             lpm = int(self.caudal_maximo_lpm * self.apertura / 100 * ruido)
             litros = max(1, lpm * self.minutos_por_tick)
-            self.lpm_actual = lpm
             self.acumulado_l += litros
-            self.reportar("sensor_caudal", "ConsumoRegistrado", {"litros": litros, "lpm": lpm})
-        if self.ticks % TICKS_ENTRE_HEARTBEATS == 0 and self.energia:
+            if self.energia:
+                self.lpm_actual = lpm
+                self.reportar("sensor_caudal", "ConsumoRegistrado", {"litros": litros, "lpm": lpm})
+            else:
+                self.pendiente_l += litros      # el agua corre, pero nadie lo reporta
+        if self.ticks % self.ticks_entre_heartbeats == 0 and self.energia:
             # Antes de que exista la cuota no hay nada que vigilar: se evita
             # llenar la espera de latidos que la cadena descartaría.
             if self.estado_concesion() is not None:
@@ -345,6 +423,8 @@ AYUDA = """Comandos del simulador:
   cortar             corta la energía (deja de haber heartbeat)
   restaurar          restaura la energía
   fuga LITROS        caudal con la válvula cerrada (inconsistencia)
+  extraer M3         extrae de golpe esa cantidad (si supera el saldo: exceso de cuota)
+  llenar             extrae exactamente el saldo que queda autorizado
   estado             estado físico y estado en la cadena
   escenario NOMBRE   normal | agotar-cuota | sabotaje | iman-oculto | desconexion | tx-alterada
   ayuda, salir"""
@@ -378,6 +458,10 @@ def consola(simulador):
                 simulador.restaurar_energia()
             elif orden == "fuga":
                 simulador.fuga(int(argumentos[0]))
+            elif orden == "extraer":
+                simulador.extraer(int(argumentos[0]) * 1000)
+            elif orden == "llenar":
+                simulador.llenar()
             elif orden == "estado":
                 simulador.mostrar_estado()
             elif orden == "escenario":

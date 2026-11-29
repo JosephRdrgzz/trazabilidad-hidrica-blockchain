@@ -49,6 +49,8 @@ iframe{width:100%;height:560px;border:0}"""
 
 TITULO_EJEMPLO = Path(__file__).parent / "estatico" / "titulo_concesion_ejemplo.pdf"
 
+MAX_DOCUMENTO = 20 * 1024 * 1024     # tamaño máximo de un archivo que se sella o verifica
+
 ALTERADAS = {
     "firma": "Firma inválida",
     "monto": "Monto modificado después de firmar",
@@ -75,7 +77,10 @@ class Panel:
         self.escenario_en_curso = None
         self.url_explorador = ""                 # lo fija quien arranca el panel
         self.latido_reportado = None             # último silencio que el Auditor ya reportó
-        self.margen_vigilancia = contexto["intervalo_heartbeat"] + 10    # segundos sin latido
+        # Segundos sin latido antes de reportar: el intervalo de la cadena más
+        # un margen para que el último heartbeat alcance a minarse.
+        self.margen_vigilancia = (contexto["intervalo_heartbeat"]
+                                  + max(5, contexto["intervalo_heartbeat"] // 3))
         self.detenido = False
         if sk_auditor is not None:
             threading.Thread(target=self._vigilar, daemon=True).start()
@@ -174,7 +179,7 @@ class Panel:
             self.latido_reportado = None
             self.anotar("REINICIO: " + str(respuesta.get("motivo")))
         elif accion in ("abrir", "cerrar", "caudal", "bypass", "sabotaje", "quitar", "cortar",
-                      "restaurar", "reparar", "escenario", "alterada"):
+                      "restaurar", "reparar", "extraer", "llenar", "escenario", "alterada"):
             if sim is None:
                 raise ValueError("Esta computadora no tiene las llaves de los sensores")
             if self.escenario_en_curso:
@@ -197,6 +202,10 @@ class Panel:
                 sim.restaurar_energia()
             elif accion == "reparar":
                 sim.reparar()
+            elif accion == "extraer":
+                sim.extraer(self._entero(campos, "extraer_m3", 1, 10 ** 9) * 1000)
+            elif accion == "llenar":
+                sim.llenar()
             elif accion == "escenario":
                 self._lanzar_escenario(campos.get("nombre", ""))
             else:
@@ -236,6 +245,42 @@ class Panel:
                           f"Auditor cofirma {propuesta.get('tipo')}", "auditor")
         else:
             raise ValueError("Acción desconocida")
+
+    def documento(self, accion, nombre, contenido):
+        """Sella o verifica un archivo que el navegador subió a este panel.
+
+        El archivo NO se guarda ni viaja a la red: aquí se calcula su SHA-256
+        y a la cadena sólo van el nombre y esa huella (`AnclarDocumento`,
+        firmada por la Autoridad). Verificar es recalcular la huella y
+        buscarla entre las ya selladas: un solo byte distinto y no coincide.
+        """
+        try:
+            nombre = Path(nombre.replace("\\", "/")).name.strip()[:120] or "documento.pdf"
+            if not contenido:
+                raise ValueError("El archivo está vacío")
+            huella = cripto.sha256_hex(contenido)
+            if accion == "sellar":
+                if self.sk_autoridad is None:
+                    raise ValueError("Esta computadora no tiene la llave de la Autoridad")
+                tx = self._firmar_como(self.sk_autoridad, "AnclarDocumento",
+                                       {"nombre": nombre, "sha256": huella})
+                self.entregar(tx, f"CONAGUA sella {nombre} ({huella[:12]}…)", "autoridad")
+            elif accion == "verificar":
+                sellados = [d for d in self.estado().get("documentos", [])
+                            if d["sha256"] == huella]
+                if sellados:
+                    cuando = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(sellados[0]["t"]))
+                    self.anotar(f"ok  «{nombre}» ES el documento sellado en la cadena como "
+                                f"«{sellados[0]['nombre']}» el {cuando} ({huella[:12]}…)")
+                else:
+                    self.anotar(f"RECHAZO  «{nombre}» NO coincide con ningún documento sellado: "
+                                f"su huella {huella[:12]}… no está en la cadena")
+            else:
+                raise ValueError("Acción desconocida")
+        except (ValueError, KeyError) as error:
+            self.anotar(f"No se pudo: {error}")
+        except ConnectionError as error:
+            self.anotar(f"Se perdió la conexión con el nodo: {error}")
 
     def _lanzar_escenario(self, nombre):
         if nombre not in ESCENARIOS:
@@ -313,6 +358,12 @@ class Panel:
             "bypass": bool(sim is not None and time.time() < sim.bypass_hasta),
             "titulo_ejemplo": str(TITULO_EJEMPLO),
             "intervalo_heartbeat": self.contexto["intervalo_heartbeat"],
+            "margen_vigilancia": self.margen_vigilancia,
+            # Para «Resultado del último botón»: sin las lecturas periódicas
+            # (latidos y caudal), que taparían la respuesta que se busca.
+            "bitacora": [linea for linea in self.bitacora
+                         if not (" ok " in linea and ("Heartbeat" in linea
+                                                      or "ConsumoRegistrado" in linea))][:6],
             "explorador": self.url_explorador,
         }
 
@@ -345,6 +396,10 @@ class Panel:
                 self._boton("abrir", "Abrir válvula",
                             "<input type='number' name='apertura' value='60' min='1' max='100'> % ")
                 + self._boton("cerrar", "Cerrar válvula") + "<br>"
+                + self._boton("llenar", "Llenar tanque (extraer el saldo restante)")
+                + self._boton("extraer", "Extraer cantidad",
+                              "<input type='number' name='extraer_m3' value='1000' min='1'> m³ ")
+                + "<br>"
                 + self._boton("caudal", "Registrar caudal manual",
                               "<input type='number' name='litros' value='5000' min='1'> L ")
                 + "<span class='nota'>(con la válvula cerrada = inconsistencia)</span><br>"
@@ -467,6 +522,20 @@ def iniciar(panel, puerto):
                 largo = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 largo = -1
+            ruta, _, consulta = self.path.partition("?")
+            if ruta == "/documento":
+                # El navegador sube el archivo tal cual (el cuerpo son sus bytes).
+                if not 0 <= largo <= MAX_DOCUMENTO or self.headers.get("Host") not in anfitriones:
+                    self.send_error(400)
+                    return
+                campos = {k: v[0] for k, v in urllib.parse.parse_qs(consulta).items()}
+                if not secrets.compare_digest(campos.get("codigo", ""), panel.codigo):
+                    self.send_error(403, "Formulario no autorizado")
+                    return
+                panel.documento(campos.get("accion", ""), campos.get("nombre", ""),
+                                self.rfile.read(largo))
+                self._responder("{}", "application/json")
+                return
             if (self.path != "/accion" or not 0 <= largo <= 4096
                     or self.headers.get("Host") not in anfitriones):
                 self.send_error(400)
