@@ -49,6 +49,26 @@ iframe{width:100%;height:560px;border:0}"""
 
 TITULO_EJEMPLO = Path(__file__).parent / "estatico" / "titulo_concesion_ejemplo.pdf"
 
+# Logos de los actores: archivos opcionales en agua/estatico/logos/ (conagua,
+# cocacola y profepa, en .png, .jpg o .svg). Si falta uno, el tablero muestra
+# las iniciales.
+CARPETA_LOGOS = Path(__file__).parent / "estatico" / "logos"
+LOGOS = ("conagua", "cocacola", "profepa")
+TIPOS_LOGO = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+              ".svg": "image/svg+xml"}
+
+
+def buscar_logo(nombre):
+    """Devuelve (bytes, tipo) del logo pedido, o None si no está en la carpeta."""
+    if nombre not in LOGOS:
+        return None
+    for extension, tipo in TIPOS_LOGO.items():
+        ruta = CARPETA_LOGOS / (nombre + extension)
+        if ruta.is_file() and ruta.stat().st_size <= 2 * 1024 * 1024:
+            return ruta.read_bytes(), tipo
+    return None
+
+
 MAX_DOCUMENTO = 20 * 1024 * 1024     # tamaño máximo de un archivo que se sella o verifica
 
 ALTERADAS = {
@@ -514,6 +534,18 @@ def iniciar(panel, puerto):
                 self._responder(panel.pagina())
             elif self.path == "/estado":
                 self._responder(panel.pagina_estado())
+            elif self.path.startswith("/logos/"):
+                logo = buscar_logo(self.path[len("/logos/"):])
+                if logo is None:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", logo[1])
+                self.send_header("Content-Length", str(len(logo[0])))
+                # Un SVG ajeno no debe poder ejecutar nada en la página del panel.
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+                self.end_headers()
+                self.wfile.write(logo[0])
             else:
                 self.send_error(404)
 

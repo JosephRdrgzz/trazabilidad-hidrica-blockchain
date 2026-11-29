@@ -1,6 +1,7 @@
 """Pruebas del modo demostración: reinicio de la cadena, calibración y mandos nuevos."""
 
 import json
+import re
 import socket
 import time
 import unittest
@@ -186,14 +187,41 @@ class PruebasPanelDemo(RedDePrueba):
     def test_tablero_con_nombres_y_ayudas(self):
         pagina = pedir(self.url + "/")[1]
         for texto in ("CONAGUA", "Autoridad Reguladora", "Coca-Cola", "Empresa Concesionaria",
-                      "Auditor Ambiental Independiente", "Controles de demo",
+                      "PROFEPA", "Auditor Ambiental", "Simulación concesiones agua",
+                      "Manipular el sensor con un imán.", "Controles de demo",
                       "Reiniciar cadena (volver a Génesis)", "Imán en el medidor",
                       "Manipular lectura", "Corte de energía / desconexión",
                       "Llenar tanque (lo autorizado)", "Extraer cantidad", "Sellar título (PDF)",
                       "Verificar PDF", "Resultado del último botón", "Firma inválida",
                       "TANQUE COCA-COLA", "Escenario ficticio con fines académicos"):
             self.assertIn(texto, pagina)
-        self.assertGreaterEqual(pagina.count('class="pista"'), 12)       # micro-instrucciones
+        # Una frase corta por botón; la explicación completa está en el manual.
+        pistas = re.findall(r'<div class="pista">(.*?)</div>', pagina)
+        self.assertGreaterEqual(len(pistas), 10)
+        self.assertTrue(all(len(p) <= 50 for p in pistas), pistas)
+        # El encabezado ya no enlaza las otras vistas.
+        self.assertNotIn('href="/clasico"', pagina)
+        self.assertNotIn("abrir explorador de bloques", pagina)
+
+    def test_logos_de_los_actores(self):
+        import tempfile
+        from pathlib import Path
+        pagina = pedir(self.url + "/")[1]
+        for nombre in panel.LOGOS:
+            self.assertIn(f'src="/logos/{nombre}"', pagina)
+        with tempfile.TemporaryDirectory() as carpeta:
+            original, panel.CARPETA_LOGOS = panel.CARPETA_LOGOS, Path(carpeta)
+            self.addCleanup(setattr, panel, "CARPETA_LOGOS", original)
+            # Sin archivo: 404 y el tablero deja las iniciales.
+            self.assertEqual(pedir(self.url + "/logos/profepa")[0], 404)
+            (Path(carpeta) / "profepa.png").write_bytes(b"\x89PNG de prueba")
+            with urllib.request.urlopen(self.url + "/logos/profepa", timeout=10) as respuesta:
+                self.assertEqual(respuesta.headers["Content-Type"], "image/png")
+                self.assertEqual(respuesta.read(), b"\x89PNG de prueba")
+            # Sólo los tres nombres previstos: no sirve para leer otros archivos.
+            (Path(carpeta) / "otro.png").write_bytes(b"x")
+            for intento in ("otro", "../tablero.html", "profepa.png", "..%2Ftablero.html"):
+                self.assertEqual(pedir(self.url + "/logos/" + intento)[0], 404)
         # El tablero sólo ofrece el imán; los otros sabotajes siguen en /clasico y la consola.
         for texto in ("abrir carcasa", "Bypass (flujo", "Dejar válvula abierta"):
             self.assertNotIn(texto, pagina)

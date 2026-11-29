@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tablero · trazabilidad hídrica</title>
+<title>Simulación concesiones agua</title>
 <!--
   Tablero visual del panel. Todo va en este archivo: HTML, CSS, el dibujo SVG
   de la planta y un poco de JavaScript del navegador (sin librerías ni
@@ -94,8 +94,9 @@ input[type=text]{width:170px}
 input[type=range]{width:150px;vertical-align:middle;accent-color:var(--agua)}
 .nota{font-size:11.5px;color:var(--tenue);line-height:1.45}
 .oculto{display:none!important}
-.actor{display:flex;gap:10px;align-items:flex-start;margin-bottom:12px}
-.actor .sello{flex:0 0 38px;height:38px;border-radius:11px;display:grid;place-items:center;font-weight:800;color:#06080b}
+.actor{display:flex;gap:10px;align-items:center;margin-bottom:12px}
+.actor .sello{flex:0 0 46px;height:46px;border-radius:11px;display:grid;place-items:center;font-weight:800;color:#06080b;position:relative;overflow:hidden}
+.actor .sello img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;padding:4px;box-sizing:border-box}
 .actor h2{margin:0;font-size:15px}
 .actor .papel{font-size:11.5px;color:var(--tenue);line-height:1.4;margin-top:2px}
 .grupo{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;letter-spacing:.13em;
@@ -132,10 +133,11 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
 <header>
   <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 2.5C8 8 5.5 11.4 5.5 15a6.5 6.5 0 0013 0c0-3.6-2.5-7-6.5-12.5z" fill="#04121b"/></svg></div>
   <div>
-    <h1>Trazabilidad hídrica · concesión <span id="t-concesion">…</span></h1>
-    <div class="sub mono">escenario académico simulado · cada lectura es una transacción firmada · <a id="t-explorador" href="#" target="_blank" style="color:var(--agua)">abrir explorador de bloques</a> · <a href="/clasico" style="color:var(--tenue)">panel sin JavaScript</a></div>
+    <h1>Simulación concesiones agua</h1>
+    <div class="sub mono">simulación</div>
   </div>
   <div class="chips mono">
+    <span class="chip">concesión <b id="t-concesion">…</b></span>
     <span class="chip"><span class="punto" id="t-vivo"></span>nodo <b id="t-nodo">…</b></span>
     <span class="chip">altura <b id="t-altura">0</b></span>
     <span class="chip">pares <b id="t-pares">0</b></span>
@@ -282,35 +284,33 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
 
 <div class="rejilla fila2">
   <div class="panel">
-    <div class="actor"><div class="sello" style="background:var(--agua)">CC</div><div>
-      <h2>Coca-Cola <span style="font-weight:400;color:var(--tenue)">· Empresa Concesionaria</span></h2>
-      <div class="papel">Opera la válvula, extrae agua dentro de su cuota y envía lecturas de sensores.</div></div></div>
+    <div class="actor"><div class="sello" style="background:var(--agua)"><span>CC</span><img src="/logos/cocacola" alt="" onerror="this.remove()"></div><div>
+      <h2>Coca-Cola <span style="font-weight:400;color:var(--tenue)">· Empresa Concesionaria</span></h2></div></div>
     <div id="m-sensores">
       <div class="grupo" style="margin-top:0;border:0;padding:0">Operación normal</div>
-      <div class="accion"><input type="range" id="f-apertura" min="1" max="100" value="60"> <span class="mono" id="f-apertura-v">60 %</span>
-        <div class="pista">Elige cuánto abrir. A más apertura, más caudal y el tanque se llena más rápido.</div></div>
+      <div class="accion"><input type="range" id="f-apertura" min="1" max="100" value="60"> <span class="mono" id="f-apertura-v">60 %</span></div>
       <div class="accion"><button class="agua" data-a="abrir" data-c="apertura" title="El sensor de válvula firma ValvulaAbierta con el porcentaje elegido">Abrir válvula</button>
         <button data-a="abrir" data-c="apertura" title="Vuelve a firmar ValvulaAbierta con el nuevo porcentaje">Ajustar flujo</button>
         <button data-a="cerrar" title="El sensor de válvula firma ValvulaCerrada">Cerrar válvula</button>
-        <div class="pista">Abrir o ajustar: empieza a correr agua, el caudalímetro reporta cada pocos segundos y el saldo baja. Cerrar: se detiene el flujo.</div></div>
+        <div class="pista">Operar la válvula.</div></div>
       <div class="accion"><button class="agua" data-a="llenar" title="Abre, registra exactamente el saldo restante y cierra">Llenar tanque (lo autorizado)</button>
-        <div class="pista">Camino feliz en un clic: extrae justo el saldo que la cadena aún autoriza. Termina en CUOTA AGOTADA, sin infracciones.</div></div>
+        <div class="pista">Extraer todo el saldo autorizado.</div></div>
       <div class="accion"><input type="number" id="f-extraer_m3" value="1000" min="1"> <span class="mono">m³</span>
         <button data-a="extraer" data-c="extraer_m3" title="Abre, el caudalímetro firma esa cantidad y cierra">Extraer cantidad</button>
-        <div class="pista">Extrae de golpe la cantidad indicada. Si es más de lo que queda de saldo, la cadena anota la infracción por exceso de cuota.</div></div>
+        <div class="pista">Extraer una cantidad fija.</div></div>
 
       <div class="grupo peligro">Incumplimientos</div>
       <div class="accion"><button class="rojo" id="b-iman" data-a="sabotaje" data-x="causa=magnetico">Imán en el medidor</button>
-        <div class="pista">Coloca un imán para alterar el caudalímetro. El sensor anti-sabotaje lo firma: ALERTA DE INTEGRIDAD. El mismo botón sirve después para quitarlo: eso no se firma y NO borra la alerta de la cadena (sólo CONAGUA + Auditor al reactivar).</div></div>
+        <div class="pista">Manipular el sensor con un imán.</div></div>
       <div class="accion"><button class="rojo" data-a="cortar">Corte de energía / desconexión</button>
         <button data-a="restaurar">Restaurar energía</button>
-        <div class="pista">Apaga los sensores para operar sin reportar. Tras <span id="t-intervalo">15</span> s sin heartbeat, el Auditor reporta la desconexión. Al volver la luz, el caudalímetro entrega lo que se extrajo a oscuras.</div></div>
+        <div class="pista">Apagar los sensores para no reportar.</div></div>
       <div class="grupo peligro">Pruebas de verificación · la red debe rechazarlas</div>
       <div class="accion" id="m-alteradas"><button class="rojo" data-a="alterada" data-x="clase=monto" title="Cambia la lectura después de firmarla">Manipular lectura</button>
         <button class="rojo" data-a="alterada" data-x="clase=firma" title="Cambia un dígito de la firma">Firma inválida</button>
         <button class="rojo" data-a="alterada" data-x="clase=emisor" title="Firma con una llave que no está en el génesis">Emisor no autorizado</button>
         <button class="rojo" data-a="alterada" data-x="clase=nonce" title="Dos transacciones distintas con el mismo nonce">Nonce repetido</button>
-        <div class="pista">Cuatro trampas: una lectura cambiada después de firmarla (100 000 L → 1 L), una firma alterada, un sensor pirata y una repetición. Ninguna entra a la cadena: cada nodo las rechaza al verificar.</div></div>
+        <div class="pista">Transacciones alteradas: la red las rechaza.</div></div>
       <div class="nota" id="t-escenario" style="color:var(--aviso)"></div>
       <div id="t-rechazo" class="alerta mono" style="min-height:34px"></div>
     </div>
@@ -318,30 +318,27 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
   </div>
 
   <div class="panel">
-    <div class="actor"><div class="sello" style="background:var(--violeta)">CN</div><div>
-      <h2>CONAGUA <span style="font-weight:400;color:var(--tenue)">· Autoridad Reguladora</span></h2>
-      <div class="papel">Asigna cuotas, revisa alertas, suspende/reactiva concesiones y sella el título en PDF.</div></div></div>
+    <div class="actor"><div class="sello" style="background:var(--violeta)"><span>CN</span><img src="/logos/conagua" alt="" onerror="this.remove()"></div><div>
+      <h2>CONAGUA <span style="font-weight:400;color:var(--tenue)">· Autoridad Reguladora</span></h2></div></div>
     <div id="m-autoridad">
       <div class="accion"><input type="number" id="f-m3" value="10000" min="1"><button class="agua" data-a="cuota" data-c="m3" title="CONAGUA firma AsignarCuota; queda como propuesta">Proponer cuota (m³)</button>
-        <div class="pista">Propone el volumen autorizado. No vale hasta que el Auditor cofirma: son dos firmas.</div></div>
+        <div class="pista">Requiere la cofirma del auditor.</div></div>
       <div class="accion"><input type="file" id="f-archivo" accept="application/pdf,.pdf">
         <button data-doc="sellar" title="CONAGUA firma AnclarDocumento con el SHA-256 del archivo">Sellar título (PDF)</button>
         <button data-doc="verificar" title="Recalcula el SHA-256 del archivo y lo busca en la cadena">Verificar PDF</button>
-        <div class="pista">Elige el PDF del título. A la cadena sólo van su nombre y su huella SHA-256, firmados por CONAGUA; el archivo no se guarda ni sale de esta computadora. Sin archivo elegido se sella el título de ejemplo. «Verificar» comprueba si un PDF es idéntico al sellado: con un solo byte cambiado, no coincide.</div>
         <div id="t-documentos" class="mono nota"></div></div>
       <div class="accion"><input type="text" id="f-motivo" placeholder="motivo"><button class="rojo" data-a="suspender" data-c="motivo" title="CONAGUA firma Suspender; queda como propuesta">Suspender</button><button data-a="reactivar" data-c="motivo" title="CONAGUA firma Reactivar; queda como propuesta">Reactivar</button>
-        <div class="pista">Suspender bloquea la operación normal. Reactivar la restablece y limpia las alertas. Ambas necesitan la cofirma del Auditor.</div></div>
+        <div class="pista">Requieren la cofirma del auditor.</div></div>
     </div>
     <div class="nota oculto" id="n-autoridad">Esta computadora no tiene la llave de CONAGUA.</div>
   </div>
 
   <div class="panel">
-    <div class="actor"><div class="sello" style="background:var(--bien)">AU</div><div>
-      <h2>Auditor Ambiental Independiente</h2>
-      <div class="papel">Cofirma decisiones críticas con CONAGUA y reporta desconexiones de sensores.</div></div></div>
+    <div class="actor"><div class="sello" style="background:var(--bien)"><span>PF</span><img src="/logos/profepa" alt="" onerror="this.remove()"></div><div>
+      <h2>PROFEPA <span style="font-weight:400;color:var(--tenue)">· Auditor Ambiental</span></h2></div></div>
     <div class="grupo" style="margin-top:0;border:0;padding:0">Propuestas que esperan su firma</div>
     <div id="t-propuestas"><span class="nota">Ninguna.</span></div>
-    <div class="pista">«Cofirmar» agrega la segunda firma; sólo entonces la decisión entra a un bloque.</div>
+    <div class="pista">Segunda firma de las decisiones de CONAGUA.</div>
     <div class="nota oculto" id="n-auditor">Esta computadora no tiene la llave del Auditor: sólo puede ver las propuestas.</div>
     <div class="grupo">Vigilancia del heartbeat</div>
     <div class="pista" id="t-vigilancia">—</div>
@@ -350,12 +347,12 @@ footer{margin-top:18px;font-size:11.5px;color:var(--tenue);text-align:center;lin
 
 <div class="panel" id="demo">
   <div style="flex:0 0 150px"><div class="rotulo" style="color:var(--aviso)">Controles de demo</div>
-    <div class="pista">No son parte del sistema real: sirven para ensayar.</div></div>
+    <div class="pista">Sólo para ensayar.</div></div>
   <div class="accion" id="m-reiniciar"><button class="rojo" data-a="reiniciar" data-confirmar="¿Borrar la cadena en TODOS los nodos y volver al génesis?">Reiniciar cadena (volver a Génesis)</button>
-    <div class="pista">Los tres nodos borran su cadena y su lista de espera y empiezan de cero. Las llaves no cambian.</div></div>
+    <div class="pista">Volver a la cadena vacía.</div></div>
   <div class="nota oculto" id="n-reiniciar" style="flex:1">El reinicio sólo existe en redes de demostración (génesis creado con <span class="mono">preparar-demo</span> o <span class="mono">--demo</span>).</div>
   <div class="accion" id="m-normal"><button data-a="escenario" data-x="nombre=normal">Escenario normal automático</button>
-    <div class="pista">Abre al 50 %, extrae unos pasos y cierra, con lecturas reproducibles.</div></div>
+    <div class="pista">Operación normal automática.</div></div>
 </div>
 
 <div class="panel">
@@ -625,7 +622,7 @@ async function actualizar() {
   try { d = await (await fetch("/api", {cache: "no-store"})).json(); }
   catch (error) { $("aviso").classList.remove("oculto"); $("t-vivo").classList.add("mal"); return; }
   $("aviso").classList.add("oculto");
-  $("t-concesion").textContent = d.concesion; $("t-explorador").href = d.explorador;
+  $("t-concesion").textContent = d.concesion;
   for (const [zona, hay] of Object.entries(d.mandos)) {
     const mando = $("m-" + zona), nota = $("n-" + zona);
     if (mando) mando.classList.toggle("oculto", !hay);
@@ -647,12 +644,10 @@ async function actualizar() {
   // barra de demo y vigilancia del Auditor
   $("m-reiniciar").classList.toggle("oculto", !d.demo); $("n-reiniciar").classList.toggle("oculto", d.demo);
   $("m-normal").classList.toggle("oculto", !d.mandos.sensores);
-  $("t-intervalo").textContent = d.margen_vigilancia;
   if (!c) $("t-vigilancia").textContent = "Empieza cuando la concesión tenga cuota.";
   else {
     const hace = Math.max(0, Math.round(Date.now() / 1000 - c.ultimo_heartbeat));
-    $("t-vigilancia").textContent = (d.mandos.auditor ? "Este panel vigila por el Auditor. " : "") +
-      `Último heartbeat registrado en la cadena hace ${hace} s` +
+    $("t-vigilancia").textContent = `Último heartbeat en la cadena: hace ${hace} s` +
       (c.desconexion_reportada ? " · DESCONEXIÓN YA REPORTADA" : ` (se reporta a los ${d.margen_vigilancia} s).`);
     $("t-vigilancia").style.color = c.desconexion_reportada || hace > d.intervalo_heartbeat ? "var(--mal)" : "";
   }
