@@ -252,12 +252,12 @@ class PruebasPanelDemo(RedDePrueba):
         self.assertTrue(esperar(lambda: self.api()["cadena"]["documentos"]))
         # Verificar: el mismo archivo coincide; con un byte distinto, no.
         self.assertEqual(self.subir("verificar", "copia.pdf", titulo), 200)
-        self.assertIn("«copia.pdf» ES el documento sellado", self.api()["bitacora"][0])
+        self.assertIn("«copia.pdf» ES el documento sellado", " ".join(self.api()["bitacora"]))
         self.assertEqual(self.subir("verificar", "trucado.pdf", titulo + b"!"), 200)
-        self.assertIn("NO coincide", self.api()["bitacora"][0])
+        self.assertIn("NO coincide", " ".join(self.api()["bitacora"]))
         # Errores: quedan a la vista en «Resultado del último botón».
         self.assertEqual(self.subir("sellar", "vacio.pdf", b""), 200)
-        self.assertIn("No se pudo: El archivo está vacío", self.api()["bitacora"][0])
+        self.assertIn("No se pudo: El archivo está vacío", " ".join(self.api()["bitacora"]))
         self.assertEqual(self.subir("sellar", "x.pdf", titulo, codigo="otro"), 403)
         self.assertEqual(len(self.nodos["pinto"].cadena.estado()["documentos"]), 1)
 

@@ -261,7 +261,9 @@ class PruebasPanel(RedDePrueba):
         ajax("reparar")
         ajax("cortar")
         datos = json.loads(pedir(self.url + "/api")[1])
-        rechazada = datos["eventos"][-1]
+        # No tiene que ser el último evento: con la válvula abierta, el
+        # caudalímetro puede reportar una lectura justo después del intento.
+        rechazada = [e for e in datos["eventos"] if e["quien"] == "intruso"][-1]
         self.assertEqual((rechazada["quien"], rechazada["aceptada"]), ("intruso", False))
         self.assertIn("no autorizado", rechazada["motivo"])
         self.assertFalse(datos["fisico"]["carcasa_abierta"] or datos["fisico"]["iman_cerca"])
