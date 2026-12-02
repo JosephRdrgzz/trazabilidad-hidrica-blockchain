@@ -101,7 +101,7 @@ Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat`
 6. «Imán en el medidor». ✔ Se ve en el dibujo y aparece `ALERTA_INTEGRIDAD` en los tres exploradores; «Quitar imán» (el mismo botón) limpia el dibujo pero no la alerta. «Corte de energía»: los sensores dejan de reportar y a los ~15 s el Auditor firma la desconexión; «Restaurar energía» entrega lo extraído a oscuras. «Llenar tanque» agota la cuota sin infracción; «Extraer cantidad» después de eso sí es infracción.
 7. En cualquier explorador, entrar a un bloque. ✔ Seis comprobaciones y todas las firmas en verde.
 8. Comparar los tres exploradores. ✔ Misma altura y mismo último hash; en «Pares conectados», `misma cadena`.
-9. En la consola de un nodo: `verificar` (✔ archivo íntegro), `alterar-bloque 2`, `verificar` (✔ lista de problemas), `salir` y volver a arrancarlo (✔ `ARCHIVO LOCAL RECHAZADO` y se recupera de los pares).
+9. En la consola de un nodo: `aislar` (sin esto, el siguiente bloque que llega repara el archivo antes de tiempo), `verificar` (✔ archivo íntegro), `alterar-bloque 2`, `verificar` (✔ lista de problemas), `salir` y volver a arrancarlo (✔ `ARCHIVO LOCAL RECHAZADO` y se recupera de los pares).
 
 Para volver a la cadena vacía sin cerrar nada: botón **«Reiniciar cadena (volver a Génesis)»** en la barra «Controles de demo» del tablero (o `reiniciar-cadena` en la consola de un nodo). Para empezar totalmente de cero (llaves nuevas), cerrar todo y borrar la carpeta `demo_local/`.
 
