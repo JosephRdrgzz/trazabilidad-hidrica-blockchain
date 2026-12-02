@@ -64,7 +64,7 @@ Cuatro niveles, del más simple al más completo. Hagan los tres primeros cada q
 sh scripts/pruebas.sh
 ```
 
-Debe terminar con `Ran 100 tests` y `OK` (cerca de un minuto). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
+Debe terminar con `Ran 102 tests` y `OK` (cerca de un minuto). Las pruebas abren sockets reales en `127.0.0.1`; si macOS pregunta si permite conexiones entrantes a Python, acepten.
 
 Qué cubren: criptografía y Merkle, keystore, reglas de la concesión, bifurcaciones, tres nodos reales (réplica, nodo que regresa, bloque alterado), simulador, Shamir, las 21 regresiones de la auditoría y las dos pantallas.
 
@@ -77,7 +77,7 @@ scripts\instalar.bat
 scripts\pruebas.bat
 ```
 
-Mismo resultado esperado: `Ran 100 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
+Mismo resultado esperado: `Ran 102 tests` y `OK`. Si Windows muestra el aviso del Firewall para Python, marquen redes privadas y públicas.
 
 Si algo falla **sólo en Windows**, copien el error completo: los scripts `.bat` y el manejo de sockets en Windows se escribieron en macOS y este es su primer uso real.
 
@@ -251,6 +251,8 @@ Con el nodo del otro ya encendido:
 
 Si falla: confirmar que están en la misma red, que el nodo destino está encendido, la regla del firewall y que la IP de `red.json` es la actual.
 
+El propio nodo ayuda a diagnosticar: al arrancar imprime `[red] pares de red.json: ...` con las direcciones a las que va a llamar, y si no logra conectar con alguno escribe `[red] sin conexión con NOMBRE (IP:puerto): motivo`. «No responde» apunta a IP equivocada, otra red o firewall; «nadie escucha en ese puerto» significa que esa computadora sí se alcanza pero su nodo está apagado.
+
 ### 3.6 Arrancar
 
 Cada quien en su computadora:
@@ -344,7 +346,7 @@ Sólo necesita `config/genesis.json`.
 
 ```
 agua/        código (15 módulos, comentados en español)
-pruebas/     100 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas, 16 del modo demo)
+pruebas/     102 pruebas con unittest (21 de regresión de la auditoría, 11 de las pantallas, 16 del modo demo)
 config/      genesis.json, publicas/, red.ejemplo.json
 scripts/     instalar, arrancar_nodo, arrancar_panel, arrancar_simulador, demo_local, pruebas (.sh y .bat)
 llaves/      keystores cifrados            (no se sube)

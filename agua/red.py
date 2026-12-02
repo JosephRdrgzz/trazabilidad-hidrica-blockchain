@@ -105,6 +105,18 @@ class Conexion:
                 pass
 
 
+def motivo_de_conexion(error):
+    """Explica en español por qué no se pudo abrir la conexión con un par."""
+    if isinstance(error, ConnectionRefusedError):
+        return "esa computadora responde pero nadie escucha en ese puerto (¿su nodo está apagado?)"
+    if isinstance(error, (socket.timeout, TimeoutError)):
+        return ("no responde (¿IP equivocada en red.json, otra red, o el firewall de esa "
+                "computadora bloquea el puerto?)")
+    if isinstance(error, socket.gaierror):
+        return "la dirección de red.json no es válida"
+    return f"no se pudo ({error})"
+
+
 class Red:
     def __init__(self, nombre, puerto, pares, id_red, llaves_de_pares, firmar,
                  verificar, datos_hola, al_mensaje, al_conectar, avisar,
@@ -128,6 +140,7 @@ class Red:
         self.detenido = False
         self.despertar = threading.Event()
         self.servidor = None
+        self.fallos = {}                      # nombre -> último motivo avisado de no conectar
 
     # ------------------------------------------------------------ arranque
 
@@ -141,6 +154,9 @@ class Red:
             self.servidor.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.servidor.bind((self.escuchar_en, self.puerto))
         self.servidor.listen(16)
+        if self.pares:
+            self.avisar("[red] pares de red.json: " + ", ".join(
+                f"{nombre} en {host}:{puerto}" for nombre, (host, puerto) in self.pares.items()))
         threading.Thread(target=self._aceptar, daemon=True).start()
         threading.Thread(target=self._conectar_siempre, daemon=True).start()
 
@@ -190,11 +206,19 @@ class Red:
                 for nombre, (host, puerto) in self.pares.items():
                     with self.candado:
                         ya = nombre in self.conexiones
+                    if ya:
+                        self.fallos.pop(nombre, None)
                     if ya or self.detenido:
                         continue
                     try:
                         sock = socket.create_connection((host, puerto), timeout=2)
-                    except OSError:
+                    except OSError as error:
+                        # Se avisa una vez por motivo, no en cada reintento.
+                        motivo = motivo_de_conexion(error)
+                        if self.fallos.get(nombre) != motivo:
+                            self.fallos[nombre] = motivo
+                            self.avisar(f"[red] sin conexión con {nombre} ({host}:{puerto}): "
+                                        f"{motivo}; se reintenta cada {SEGUNDOS_REINTENTO} s")
                         continue
                     conexion = Conexion(sock, saliente=True)
                     conexion.enviar(self._hola(conexion))

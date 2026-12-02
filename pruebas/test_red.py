@@ -81,6 +81,36 @@ class RedDePrueba(unittest.TestCase):
         return "\n".join(self.bitacoras[nombre])
 
 
+class PruebasAvisosDeRed(unittest.TestCase):
+    def test_un_nodo_solo_dice_con_quien_no_pudo_conectar_y_por_que(self):
+        ctx, ll = crear_mundo(10)
+        carpeta = Path(tempfile.mkdtemp(prefix="agua-pruebas-"))
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        red = {nombre: ("127.0.0.1", puerto) for nombre, puerto in zip(NODOS, puertos_libres(3))}
+        bitacora = []
+        nodo = Nodo(carpeta, "pinto", ll["nodo-pinto"], ctx, red, avisar=bitacora.append,
+                    escuchar_en="127.0.0.1")
+        nodo.iniciar()
+        self.addCleanup(nodo.detener)
+        self.assertTrue(esperar(lambda: sum("sin conexión con" in l for l in bitacora) == 2))
+        texto = "\n".join(bitacora)
+        # Al arrancar dice a qué direcciones va a llamar.
+        self.assertIn(f"joseph en 127.0.0.1:{red['joseph'][1]}", texto)
+        self.assertIn(f"sin conexión con vazquez (127.0.0.1:{red['vazquez'][1]})", texto)
+        self.assertIn("nadie escucha en ese puerto", texto)
+        time.sleep(7)                      # dos reintentos más: no repite el aviso
+        self.assertEqual(sum("sin conexión con" in l for l in bitacora), 2)
+
+    def test_motivos_de_conexion(self):
+        from agua.red import motivo_de_conexion
+        import socket
+        self.assertIn("no responde", motivo_de_conexion(socket.timeout()))
+        self.assertIn("no responde", motivo_de_conexion(TimeoutError()))
+        self.assertIn("nadie escucha", motivo_de_conexion(ConnectionRefusedError()))
+        self.assertIn("no es válida", motivo_de_conexion(socket.gaierror()))
+        self.assertIn("inalcanzable", motivo_de_conexion(OSError("red inalcanzable")))
+
+
 class PruebasRed(RedDePrueba):
     def test_replicacion_en_tres_nodos(self):
         self.asignar_cuota()
