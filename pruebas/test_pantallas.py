@@ -246,12 +246,16 @@ class PruebasPanel(RedDePrueba):
         # Los botones de sabotaje son reversibles, cada uno por separado; quitar
         # no firma nada (no aparece un evento nuevo).
         self.assertIn("alternar(\"b-iman\"", pagina)
-        cuantos = len(datos["eventos"])
+        # Se cuentan sólo los eventos del sensor anti-sabotaje: con la válvula
+        # abierta, el caudalímetro sigue reportando entre una lectura y otra.
+        def de_sabotaje(d):
+            return [e for e in d["eventos"] if e["quien"] == "sensor_sabotaje"]
+        cuantos = len(de_sabotaje(datos))
         ajax("quitar", causa="magnetico")
         datos = json.loads(pedir(self.url + "/api")[1])
         self.assertFalse(datos["fisico"]["iman_cerca"])
         self.assertTrue(datos["fisico"]["carcasa_abierta"])
-        self.assertEqual(len(datos["eventos"]), cuantos)
+        self.assertEqual(len(de_sabotaje(datos)), cuantos)
         ajax("sabotaje", causa="magnetico")
         ajax("quitar", causa="carcasa")
         fisico = json.loads(pedir(self.url + "/api")[1])["fisico"]
