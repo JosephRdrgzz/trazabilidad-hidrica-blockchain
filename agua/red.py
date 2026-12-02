@@ -25,6 +25,7 @@ MAX_LINEA = 8 * 1024 * 1024       # tamaño máximo de un mensaje ya identificad
 MAX_LINEA_SALUDO = 4096           # antes de identificarse sólo cabe un saludo
 SEGUNDOS_SALUDO = 10              # plazo para presentarse
 SEGUNDOS_REINTENTO = 3
+SEGUNDOS_CONEXION = 3             # plazo para abrir la conexión con un par
 MAX_COLA_SALIDA = 20000           # mensajes pendientes de envío por conexión
 MAX_CONEXIONES = 64
 
@@ -108,10 +109,12 @@ class Conexion:
 def motivo_de_conexion(error):
     """Explica en español por qué no se pudo abrir la conexión con un par."""
     if isinstance(error, ConnectionRefusedError):
-        return "esa computadora responde pero nadie escucha en ese puerto (¿su nodo está apagado?)"
+        return "esa computadora responde, pero su nodo no está escuchando (¿está apagado?)"
     if isinstance(error, (socket.timeout, TimeoutError)):
-        return ("no responde (¿IP equivocada en red.json, otra red, o el firewall de esa "
-                "computadora bloquea el puerto?)")
+        # En Windows un puerto cerrado tarda unos 2 s en contestar «rechazado»,
+        # así que un nodo apagado también puede verse como falta de respuesta.
+        return ("no responde: su nodo está apagado, la IP de red.json no es la de hoy, "
+                "están en redes distintas o su firewall bloquea el puerto")
     if isinstance(error, socket.gaierror):
         return "la dirección de red.json no es válida"
     return f"no se pudo ({error})"
@@ -211,11 +214,12 @@ class Red:
                     if ya or self.detenido:
                         continue
                     try:
-                        sock = socket.create_connection((host, puerto), timeout=2)
+                        sock = socket.create_connection((host, puerto), timeout=SEGUNDOS_CONEXION)
                     except OSError as error:
-                        # Se avisa una vez por motivo, no en cada reintento.
+                        # Se avisa una sola vez por par, no en cada reintento; el
+                        # aviso vuelve a salir si se conecta y se pierde de nuevo.
                         motivo = motivo_de_conexion(error)
-                        if self.fallos.get(nombre) != motivo:
+                        if nombre not in self.fallos:
                             self.fallos[nombre] = motivo
                             self.avisar(f"[red] sin conexión con {nombre} ({host}:{puerto}): "
                                         f"{motivo}; se reintenta cada {SEGUNDOS_REINTENTO} s")

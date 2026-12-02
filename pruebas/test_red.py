@@ -97,8 +97,10 @@ class PruebasAvisosDeRed(unittest.TestCase):
         # Al arrancar dice a qué direcciones va a llamar.
         self.assertIn(f"joseph en 127.0.0.1:{red['joseph'][1]}", texto)
         self.assertIn(f"sin conexión con vazquez (127.0.0.1:{red['vazquez'][1]})", texto)
-        self.assertIn("nadie escucha en ese puerto", texto)
-        time.sleep(7)                      # dos reintentos más: no repite el aviso
+        # El motivo depende del sistema: Linux y macOS rechazan al instante un
+        # puerto cerrado; Windows tarda y puede verse como falta de respuesta.
+        self.assertTrue("su nodo no está escuchando" in texto or "no responde" in texto, texto)
+        time.sleep(8)                      # más reintentos: no repite el aviso
         self.assertEqual(sum("sin conexión con" in l for l in bitacora), 2)
 
     def test_motivos_de_conexion(self):
@@ -106,7 +108,7 @@ class PruebasAvisosDeRed(unittest.TestCase):
         import socket
         self.assertIn("no responde", motivo_de_conexion(socket.timeout()))
         self.assertIn("no responde", motivo_de_conexion(TimeoutError()))
-        self.assertIn("nadie escucha", motivo_de_conexion(ConnectionRefusedError()))
+        self.assertIn("no está escuchando", motivo_de_conexion(ConnectionRefusedError()))
         self.assertIn("no es válida", motivo_de_conexion(socket.gaierror()))
         self.assertIn("inalcanzable", motivo_de_conexion(OSError("red inalcanzable")))
 

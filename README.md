@@ -251,7 +251,7 @@ Con el nodo del otro ya encendido:
 
 Si falla: confirmar que están en la misma red, que el nodo destino está encendido, la regla del firewall y que la IP de `red.json` es la actual.
 
-El propio nodo ayuda a diagnosticar: al arrancar imprime `[red] pares de red.json: ...` con las direcciones a las que va a llamar, y si no logra conectar con alguno escribe `[red] sin conexión con NOMBRE (IP:puerto): motivo`. «No responde» apunta a IP equivocada, otra red o firewall; «nadie escucha en ese puerto» significa que esa computadora sí se alcanza pero su nodo está apagado.
+El propio nodo ayuda a diagnosticar: al arrancar imprime `[red] pares de red.json: ...` con las direcciones a las que va a llamar, y si no logra conectar con alguno escribe `[red] sin conexión con NOMBRE (IP:puerto): motivo`. «No responde» apunta a nodo apagado, IP que no es la de hoy, redes distintas o firewall; «su nodo no está escuchando» significa que esa computadora sí se alcanza pero su nodo está apagado (en Windows ese caso también puede salir como «no responde»).
 
 ### 3.6 Arrancar
 
