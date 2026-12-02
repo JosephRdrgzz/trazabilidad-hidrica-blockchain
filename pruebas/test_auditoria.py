@@ -332,5 +332,131 @@ class PruebasSincronizacionLarga(unittest.TestCase):
                 b.detener()
 
 
+class PruebasSegundaAuditoria(unittest.TestCase):
+    """A1: un solo minero no puede reescribir historia que ya es firme."""
+
+    def setUp(self):
+        self.ctx, self.ll = crear_mundo(bits=6)
+        self.reloj = Reloj()
+        self.genesis = bloques.bloque_genesis(self.ctx)
+
+    def cadena_honesta(self):
+        """Tres bloques: cuota de 10 m³, apertura y un consumo de 50 000 L (exceso)."""
+        self.cuota = tx_cuota(self.ctx, self.ll, self.reloj, 10)
+        self.apertura = tx(self.ctx, self.ll, self.reloj, "ValvulaAbierta", {"apertura": 100},
+                           "sensor_valvula")
+        exceso = tx(self.ctx, self.ll, self.reloj, "ConsumoRegistrado",
+                    {"litros": 50_000, "lpm": 3000}, "sensor_caudal")
+        cadena = Cadena(self.ctx)
+        for una in (self.cuota, self.apertura, exceso):
+            self.assertEqual(cadena.agregar(minar_bloque(self.ctx, self.ll, cadena.bloque_punta(),
+                                                         [una])), "punta")
+        self.assertEqual(cadena.estado()["concesiones"][CONCESION]["infracciones"], 1)
+        return cadena
+
+    def rama_tramposa(self, cuantos_latidos=4):
+        """Lo que minaría la Empresa sola: las mismas transacciones, SIN el exceso."""
+        lista, padre = [], self.genesis
+        latidos = [tx(self.ctx, self.ll, self.reloj, "Heartbeat", {"energia": True}, "sensor_energia")
+                   for _ in range(cuantos_latidos)]
+        for una in [self.cuota, self.apertura] + latidos:
+            padre = minar_bloque(self.ctx, self.ll, padre, [una], "nodo-vazquez")
+            lista.append(padre)
+        return lista
+
+    def envejecer(self, cadena, segundos):
+        for h in cadena.recibido:
+            cadena.recibido[h] -= segundos
+
+    def test_a1_reescritura_de_historia_firme_se_rechaza(self):
+        cadena = self.cadena_honesta()
+        punta = cadena.punta
+        self.envejecer(cadena, 3600)                      # la infracción ocurrió hace una hora
+        resultados = [cadena.agregar(b) for b in self.rama_tramposa()]
+        # Los dos primeros no alcanzan el trabajo de la cadena honesta. El
+        # tercero empata (gana o pierde según su hash) y del cuarto en adelante
+        # la superan: ninguno se adopta.
+        self.assertEqual(resultados[:2], ["rama", "rama"])
+        self.assertIn(resultados[2], ("rama", "reescritura"))
+        self.assertEqual(resultados[3:], ["reescritura"] * 3)
+        self.assertEqual(cadena.punta, punta)
+        concesion = cadena.estado()["concesiones"][CONCESION]
+        self.assertEqual((concesion["infracciones"], concesion["saldo_l"]), (1, 0))
+        self.assertEqual((cadena.reescritura["bloques"], cadena.reescritura["desde"]), (3, 1))
+        # La cadena honesta sigue creciendo con normalidad sobre su punta.
+        cierre = tx(self.ctx, self.ll, self.reloj, "ValvulaCerrada", {}, "sensor_valvula")
+        self.assertEqual(cadena.agregar(minar_bloque(self.ctx, self.ll, cadena.bloque_punta(),
+                                                     [cierre])), "punta")
+
+    def test_a1_una_bifurcacion_reciente_si_se_reorganiza(self):
+        # La finalidad no rompe el consenso normal: lo reciente se sigue
+        # resolviendo por trabajo acumulado, sin importar cuántos bloques sean.
+        cadena = self.cadena_honesta()
+        resultados = [cadena.agregar(b) for b in self.rama_tramposa()]
+        self.assertEqual(resultados[3:], ["punta", "punta", "punta"])
+        self.assertEqual(cadena.altura(), 6)
+
+    def test_a1_basta_un_bloque_firme_para_rechazar(self):
+        cadena = self.cadena_honesta()
+        rama = self.rama_tramposa()
+        # Sólo el bloque de la cuota es viejo; los otros dos son recientes.
+        primero = cadena.principal()[1]["hash"]
+        cadena.recibido[primero] -= cadena.segundos_firme + 5
+        for bloque in rama:
+            cadena.agregar(bloque)
+        self.assertEqual(cadena.altura(), 3)
+        # Una rama que respeta ese bloque (nace después de él) sí puede ganar.
+        padre, respetuosa = cadena.principal()[1], []
+        for _ in range(3):
+            padre = minar_bloque(self.ctx, self.ll, padre, [tx(
+                self.ctx, self.ll, self.reloj, "Heartbeat", {"energia": True}, "sensor_energia")],
+                "nodo-pinto")
+            respetuosa.append(cadena.agregar(padre))
+        # El primero queda corto, el segundo empata y el tercero ya supera.
+        self.assertEqual((respetuosa[0], respetuosa[-1]), ("rama", "punta"))
+        self.assertEqual(cadena.altura(), 4)
+
+    def test_a1_el_plazo_es_menor_que_la_vigencia_de_las_transacciones(self):
+        # Así lo omitido en una reorganización permitida todavía puede minarse.
+        cadena = Cadena(self.ctx)
+        self.assertLess(cadena.segundos_firme, self.ctx["vigencia_tx"])
+        corta = Cadena(dict(self.ctx, vigencia_tx=100))
+        self.assertEqual(corta.segundos_firme, 50)
+
+    def test_a1_lo_cargado_del_archivo_cuenta_desde_su_sello_de_tiempo(self):
+        cadena = self.cadena_honesta()
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = Path(carpeta) / "cadena.json"
+            cadena.guardar(ruta)
+            otra = Cadena(self.ctx)
+            self.assertEqual(otra.cargar(ruta), 3)
+        for bloque in otra.principal()[1:]:
+            self.assertEqual(otra.recibido[bloque["hash"]], bloque["t"])
+
+
+class PruebasSegundaAuditoriaEnRed(RedDePrueba):
+    def test_a1_el_nodo_avisa_y_conserva_su_cadena(self):
+        self.asignar_cuota()
+        self.assertTrue(esperar(self.sin_pendientes))
+        nodo = self.nodos["pinto"]
+        punta, altura = nodo.cadena.punta, nodo.cadena.altura()
+        with nodo.candado:
+            for h in nodo.cadena.recibido:
+                nodo.cadena.recibido[h] -= 3600
+        # Otro minero autorizado propone una historia distinta desde el génesis.
+        padre = bloques.bloque_genesis(self.ctx)
+        for _ in range(altura + 2):
+            padre = minar_bloque(self.ctx, self.ll, padre, [tx(
+                self.ctx, self.ll, self.reloj, "AnclarDocumento",
+                {"nombre": "otro.pdf", "sha256": "ab" * 32}, "autoridad")], "nodo-vazquez")
+            ultimo = nodo._aceptar_bloque(padre, de="vazquez")
+        self.assertEqual(ultimo, "reescritura")
+        self.assertEqual(nodo.cadena.punta, punta)
+        registro = self.texto("pinto")
+        self.assertEqual(registro.count("[REESCRITURA RECHAZADA]"), 1)      # sin repetirse
+        self.assertIn("borra su carpeta de datos", registro)
+        self.assertIn(CONCESION, nodo.cadena.estado()["concesiones"])       # la cuota sigue
+
+
 if __name__ == "__main__":
     unittest.main()

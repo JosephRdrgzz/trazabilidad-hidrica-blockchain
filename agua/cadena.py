@@ -21,6 +21,12 @@ from .config import cargar_json, guardar_json
 
 ESTADOS_EN_MEMORIA = 30      # bloques recientes cuyo estado se conserva calculado
 
+# Finalidad (segunda auditoría, A1): un bloque que este nodo aceptó hace más de
+# este tiempo ya es historia y no se deshace, llegue la rama que llegue. Sin
+# este límite, un solo minero autorizado podía volver a minar la cadena desde
+# el génesis, omitir una infracción y ganar por «más trabajo».
+SEGUNDOS_PARA_SER_FIRME = 600
+
 
 class Cadena:
     def __init__(self, contexto):
@@ -33,6 +39,11 @@ class Cadena:
         self.avisos = {genesis["hash"]: []}              # hash -> avisos de ese bloque
         self.punta = genesis["hash"]
         self.desde = 0      # (modo demo) hora del último reinicio: no valen bloques anteriores
+        self.recibido = {genesis["hash"]: 0}             # hash -> cuándo lo aceptó ESTE nodo
+        self.reescritura = None       # detalle de la última reorganización rechazada
+        # Menos que la vigencia de las transacciones: así, lo que una
+        # reorganización reciente deje fuera todavía puede volver a minarse.
+        self.segundos_firme = min(SEGUNDOS_PARA_SER_FIRME, contexto["vigencia_tx"] // 2)
 
     # ------------------------------------------------------------ consultas
 
@@ -73,15 +84,19 @@ class Cadena:
 
     # ------------------------------------------------------------ agregar
 
-    def agregar(self, bloque):
+    def agregar(self, bloque, recibido=None):
         """Valida un bloque y lo incorpora.
 
         Devuelve:
-          "duplicado"  ya lo tenía
-          "huerfano"   no conozco a su padre (hay que pedir los que faltan)
-          "rama"       válido, pero quedó en una rama con menos trabajo
-          "punta"      válido y ahora es la punta de la cadena principal
+          "duplicado"    ya lo tenía
+          "huerfano"     no conozco a su padre (hay que pedir los que faltan)
+          "rama"         válido, pero quedó en una rama con menos trabajo
+          "punta"        válido y ahora es la punta de la cadena principal
+          "reescritura"  válido y con más trabajo, pero adoptarlo obligaría a
+                         deshacer bloques que ya son firmes: se guarda como rama
         Lanza ValueError si el bloque es inválido.
+
+        `recibido` es la hora en que este nodo lo aceptó (ahora, si se omite).
         """
         if not isinstance(bloque, dict) or not isinstance(bloque.get("hash"), str):
             raise ValueError("Bloque mal formado")
@@ -111,6 +126,7 @@ class Cadena:
         self.trabajo[bloque["hash"]] = self.trabajo[padre["hash"]] + bloques.trabajo(bloque)
         self.estados[bloque["hash"]] = estado
         self.avisos[bloque["hash"]] = avisos
+        self.recibido[bloque["hash"]] = time.time() if recibido is None else recibido
 
         # Regla de elección: gana la cadena con MÁS TRABAJO ACUMULADO.
         # Empate (dos nodos minaron a la vez la misma altura): gana el hash
@@ -120,10 +136,35 @@ class Cadena:
         # nodos resuelvan igual de inmediato.
         nuevo, actual = self.trabajo[bloque["hash"]], self.trabajo[self.punta]
         if nuevo > actual or (nuevo == actual and bloque["hash"] < self.punta):
+            # Finalidad: no se cambia de rama si eso deshace historia ya firme.
+            deshechos = self._deshechos(bloque)
+            edad = max((time.time() - self.recibido[b["hash"]] for b in deshechos), default=0)
+            if edad > self.segundos_firme:
+                self.reescritura = {"bloques": len(deshechos), "desde": deshechos[-1]["idx"],
+                                    "edad": int(edad)}
+                return "reescritura"
             self.punta = bloque["hash"]
             self._olvidar_estados_viejos()
             return "punta"
         return "rama"
+
+    def _deshechos(self, bloque):
+        """Bloques de la cadena principal que se abandonarían si `bloque` fuera la punta.
+
+        Del más nuevo al más viejo; lista vacía si `bloque` sólo alarga la cadena.
+        """
+        a, b, deshechos = bloque, self.bloques[self.punta], []
+        if a["hash_anterior"] == b["hash"]:
+            return deshechos
+        # Se retrocede por las dos ramas hasta el ancestro común.
+        while a["hash"] != b["hash"]:
+            altura_a, altura_b = a["idx"], b["idx"]
+            if altura_b >= altura_a:
+                deshechos.append(b)
+                b = self.bloques[b["hash_anterior"]]
+            if altura_a >= altura_b:
+                a = self.bloques[a["hash_anterior"]]
+        return deshechos
 
     def _estado_de(self, hash_bloque):
         """Copia del estado tras el bloque dado.
@@ -202,7 +243,10 @@ class Cadena:
             raise ValueError("El archivo de la cadena no es una lista de bloques")
         for numero, bloque in enumerate(lista, start=1):
             try:
-                resultado = self.agregar(bloque)
+                # Lo que viene del archivo ya era historia: cuenta desde su
+                # propio sello de tiempo, no desde este arranque.
+                recibido = bloque.get("t") if isinstance(bloque, dict) else None
+                resultado = self.agregar(bloque, recibido if type(recibido) is int else None)
             except ValueError as error:
                 raise ValueError(f"Bloque {numero} inválido: {error}") from None
             if resultado != "punta":
