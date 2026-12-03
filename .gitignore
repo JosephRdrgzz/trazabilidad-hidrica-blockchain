@@ -6,6 +6,10 @@ llaves/
 # Datos locales de cada nodo (cada quien tiene su copia de la cadena)
 datos/
 demo_local/
+paquetes/
+paquete-*.zip
+respaldo-anterior-*/
+LEEME-*.txt
 
 # La red real se configura en cada computadora a partir de red.ejemplo.json
 config/red.json

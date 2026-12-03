@@ -163,6 +163,38 @@ Los pasos están en «Cómo probar», apartado C. Todo lo que hacen los botones 
 
 Las tres deben estar en la **misma red local** (misma Wi-Fi o el hotspot de un celular). Muchas redes universitarias aíslan a los equipos entre sí; si no se ven, usen un hotspot.
 
+### 3.0 Camino rápido: un comando y un paquete por persona
+
+Una sola persona arma todo y reparte un `.zip` a cada quien. Es lo más simple para ensayar.
+
+**1. Quien coordina** (con las tres IP a la mano; cada quien la ve con `ipconfig` en Windows o `ipconfig getifaddr en0` en macOS):
+
+```bash
+sh scripts/preparar_red.sh joseph=IP_DE_JOSEPH vazquez=IP_DE_VAZQUEZ pinto=IP_DE_PINTO
+```
+
+En Windows: `scripts\preparar_red.bat joseph=… vazquez=… pinto=…`. Sin argumentos, pregunta las IP.
+
+Pide una contraseña y deja en `paquetes/` tres archivos: `paquete-joseph.zip`, `paquete-vazquez.zip` y `paquete-pinto.zip`. Cada uno trae el génesis y la red (iguales para los tres) y **sólo las llaves de esa persona**, cifradas.
+
+**2. Repartir:** a cada quien su `.zip` y la contraseña. Después, borrar la carpeta `paquetes/`.
+
+**3. Cada quien** guarda su `.zip` dentro de su carpeta `agua-blockchain` y lo instala:
+
+```bat
+scripts\instalar_paquete.bat paquete-vazquez.zip
+```
+
+En macOS: `sh scripts/instalar_paquete.sh paquete-joseph.zip`. Si había llaves o una cadena anteriores, se apartan en `respaldo-anterior-…/`. Al terminar imprime los comandos que siguen (también vienen en `LEEME-NOMBRE.txt`): la regla del firewall en Windows, arrancar el nodo y arrancar el panel.
+
+**4. Si cambian de red** (otras IP), los tres ejecutan la misma línea y reinician nodo y panel:
+
+```bash
+python -m agua ips joseph=IP vazquez=IP pinto=IP
+```
+
+Qué se pierde frente al camino formal de abajo: quien coordina generó las llaves de todos (las tuvo un momento en su computadora) y la contraseña es compartida. Para la entrega, si quieren que cada actor genere y guarde su propia llave, usen 3.1 a 3.3. La red sale en modo demostración (con el botón «Reiniciar cadena»); para la de entrega, `preparar-red --real`.
+
 ### 3.1 Cada integrante crea sus llaves (una sola vez)
 
 Las llaves privadas quedan cifradas en `llaves/` y **no se suben** al repositorio. Lo que sí se comparte es la llave pública, que se guarda en `config/publicas/`.

@@ -3,6 +3,9 @@
   llaves crear NOMBRE --rol ROL   crea un keystore cifrado y publica su llave pública
   genesis                         arma config/genesis.json con las llaves públicas
   preparar-demo                   crea TODO para probar 3 nodos en una sola computadora
+  preparar-red                    crea TODO para 3 computadoras y deja un paquete por persona
+  instalar-paquete ARCHIVO.zip    instala en esta computadora el paquete que te mandaron
+  ips joseph=IP vazquez=IP pinto=IP   cambia las IP de la red (misma línea en las tres)
   nodo --nombre N                 arranca un nodo (consola + página web)
   simulador --nodo N              simulador de válvula y sensores (por teclado)
   panel --nodo N                  lo mismo con botones, más Autoridad y Auditor
@@ -13,8 +16,12 @@ Todos aceptan --dir CARPETA (por omisión, la carpeta actual).
 """
 
 import argparse
+import json
+import re
+import shutil
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 from . import consola, llaves, minado, panel, reporte, shamir, simulador, web
@@ -113,6 +120,186 @@ def cmd_preparar_demo(a):
         print(f"  sh scripts/arrancar_nodo.sh {nombre} --dir {base}      (Windows: scripts\\arrancar_nodo.bat ...)")
     print(f"  sh scripts/arrancar_panel.sh vazquez --dir {base}")
     print("Explorador: http://127.0.0.1:7001 (7002, 7003)   Panel: http://127.0.0.1:8002")
+
+
+# ---------------------------------------------------------------- red de tres computadoras
+# Una sola persona ejecuta «preparar-red»: se crean las 9 llaves, el génesis y
+# el archivo de red, y queda un .zip por integrante con SÓLO lo suyo. Cada
+# quien instala su paquete con «instalar-paquete» y arranca su nodo.
+
+LLAVES_DE = {                       # qué llaves guarda cada computadora
+    "joseph": ("nodo-joseph", "autoridad"),
+    "vazquez": ("nodo-vazquez", "sensor-valvula", "sensor-caudal", "sensor-sabotaje",
+                "sensor-energia"),
+    "pinto": ("nodo-pinto", "auditor"),
+}
+PAPEL_DE = {"joseph": "CONAGUA (Autoridad)", "vazquez": "Coca-Cola (Empresa y sensores)",
+            "pinto": "Auditor Ambiental"}
+PUERTO_RED = 6001
+_ANFITRION = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
+_EN_PAQUETE = re.compile(r"(config/(genesis|red)\.json|llaves/[a-z-]{1,40}\.keystore\.json|"
+                         r"LEEME\.txt|paquete\.json)\Z")
+
+
+def _leer_ips(textos, pedir_las_que_falten):
+    """Convierte «joseph=10.0.0.5» (o «joseph=10.0.0.5:6001») en {nombre: (host, puerto)}."""
+    red = {}
+    for texto in textos:
+        for trozo in texto.replace(",", " ").split():
+            nombre, _, valor = trozo.partition("=")
+            host, _, puerto = valor.partition(":")
+            if nombre not in LLAVES_DE:
+                raise ValueError(f"Nodo desconocido «{nombre}»; son: {', '.join(LLAVES_DE)}")
+            if not _ANFITRION.match(host):
+                raise ValueError(f"La IP de {nombre} no es válida: «{valor}»")
+            if puerto and not (puerto.isdigit() and 1 <= int(puerto) <= 64535):
+                raise ValueError(f"Puerto inválido para {nombre}: «{puerto}»")
+            red[nombre] = (host, int(puerto) if puerto else PUERTO_RED)
+    for nombre in LLAVES_DE:
+        if nombre not in red:
+            if not pedir_las_que_falten:
+                raise ValueError(f"Falta la IP de {nombre}. Ejemplo: joseph=10.0.0.5 "
+                                 "vazquez=10.0.0.6 pinto=10.0.0.7")
+            host = input(f"IP de la computadora de {nombre} ({PAPEL_DE[nombre]}): ").strip()
+            if not _ANFITRION.match(host):
+                raise ValueError(f"La IP de {nombre} no es válida: «{host}»")
+            red[nombre] = (host, PUERTO_RED)
+    return red
+
+
+def _red_a_json(red):
+    return {"nodos": {n: {"host": red[n][0], "puerto": red[n][1]} for n in LLAVES_DE}}
+
+
+def _leeme(nombre, red):
+    puerto = red[nombre][1]
+    return f"""PAQUETE DE {nombre.upper()} · {PAPEL_DE[nombre]}
+
+Trae: el génesis y la red (iguales para los tres) y SÓLO tus llaves, cifradas.
+La contraseña te la pasa quien armó la red. No reenvíes este archivo a nadie más.
+
+1) Guarda este .zip dentro de tu carpeta agua-blockchain e instálalo:
+
+   Windows:   .venv\\Scripts\\python -m agua instalar-paquete paquete-{nombre}.zip
+   macOS:     .venv/bin/python -m agua instalar-paquete paquete-{nombre}.zip
+
+2) Sólo en Windows, una vez, en PowerShell como administrador:
+
+   netsh advfirewall firewall add rule name="Agua blockchain" dir=in action=allow protocol=TCP localport={puerto}
+
+3) Arranca tu nodo (pide la contraseña):
+
+   Windows:   scripts\\arrancar_nodo.bat {nombre}
+   macOS:     sh scripts/arrancar_nodo.sh {nombre}
+
+4) En OTRA ventana, tu panel:
+
+   Windows:   scripts\\arrancar_panel.bat {nombre}
+   macOS:     sh scripts/arrancar_panel.sh {nombre}
+
+5) Abre en el navegador:  tablero http://127.0.0.1:{puerto + 2000}   explorador http://127.0.0.1:{puerto + 1000}
+
+Si cambian de red (otras IP), los tres ejecutan la MISMA línea, con las IP nuevas:
+
+   Windows:   .venv\\Scripts\\python -m agua ips joseph=IP vazquez=IP pinto=IP
+   macOS:     .venv/bin/python -m agua ips joseph=IP vazquez=IP pinto=IP
+"""
+
+
+def cmd_preparar_red(a):
+    salida = Path(a.salida) if a.salida else Path(a.dir) / "paquetes"
+    red = _leer_ips(a.ips, pedir_las_que_falten=True)
+    contrasena = llaves.pedir_contrasena("Contraseña para las llaves (la misma para los tres): ",
+                                         confirmar=True)
+    armado = salida / "_armado"
+    if armado.exists():
+        shutil.rmtree(armado)
+    try:
+        for nombre in LLAVES_DE:
+            _crear_llave(armado, f"nodo-{nombre}", "nodo", None, contrasena)
+        _crear_llave(armado, "autoridad", "autoridad", None, contrasena)
+        _crear_llave(armado, "auditor", "auditor", None, contrasena)
+        for rol in simulador.SENSORES:
+            _crear_llave(armado, rol.replace("_", "-"), rol, CONCESION_DEMO, contrasena)
+        genesis = _armar_genesis(armado, a.bits, demo=not a.real)
+        guardar_json(armado / "config" / "red.json", _red_a_json(red))
+        creados = []
+        for nombre, sus_llaves in LLAVES_DE.items():
+            destino = salida / f"paquete-{nombre}.zip"
+            with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as paquete:
+                paquete.write(armado / "config" / "genesis.json", "config/genesis.json")
+                paquete.write(armado / "config" / "red.json", "config/red.json")
+                for llave in sus_llaves:
+                    paquete.write(llaves.ruta_keystore(armado, llave),
+                                  f"llaves/{llave}.keystore.json")
+                paquete.writestr("paquete.json", json.dumps({"nodo": nombre}))
+                paquete.writestr("LEEME.txt", _leeme(nombre, red))
+            creados.append(destino)
+    finally:
+        shutil.rmtree(armado, ignore_errors=True)       # aquí estaban las 9 llaves juntas
+    identificador = crear_contexto(genesis)["id_red"]
+    print(f"\nRed lista ({'demostración: permite reiniciar la cadena' if not a.real else 'real'}, "
+          f"{a.bits} bits). Identificador: {identificador[:12]}…")
+    for nombre, destino in zip(LLAVES_DE, creados):
+        print(f"  {destino}   ->  mándaselo a {nombre} ({PAPEL_DE[nombre]}, {red[nombre][0]})")
+    print("\nMándales también la contraseña. Cada quien, dentro de su carpeta agua-blockchain:")
+    print("  python -m agua instalar-paquete paquete-SU_NOMBRE.zip     (los pasos vienen en su LEEME.txt)")
+    print("Tú instala el tuyo igual. Después de repartirlos, borra la carpeta de paquetes.")
+
+
+def cmd_instalar_paquete(a):
+    base, archivo = Path(a.dir), Path(a.archivo)
+    if not archivo.is_file():
+        raise ValueError(f"No encuentro «{archivo}». Guárdalo en esta carpeta o da la ruta completa.")
+    try:
+        with zipfile.ZipFile(archivo) as paquete:
+            nombres = paquete.namelist()
+            # Sólo se aceptan los archivos esperados (nada de rutas raras dentro del zip).
+            if not nombres or any(not _EN_PAQUETE.match(n) for n in nombres):
+                raise ValueError("Ese .zip no es un paquete de esta red")
+            nodo = json.loads(paquete.read("paquete.json")).get("nodo")
+            if nodo not in LLAVES_DE:
+                raise ValueError("El paquete no dice de qué nodo es")
+            contenido = {n: paquete.read(n) for n in nombres if n not in ("paquete.json", "LEEME.txt")}
+            leeme = paquete.read("LEEME.txt").decode("utf-8")
+    except (zipfile.BadZipFile, KeyError, json.JSONDecodeError, UnicodeDecodeError):
+        raise ValueError("Ese archivo no es un paquete válido") from None
+    crear_contexto(json.loads(contenido["config/genesis.json"]))      # valida antes de tocar nada
+    # Lo que hubiera de antes (llaves, cadena, génesis, red) se aparta, no se borra.
+    anterior = base / f"respaldo-anterior-{time.strftime('%Y%m%d-%H%M%S')}"
+    for viejo in (base / "llaves", base / "datos", base / "config" / "genesis.json",
+                  base / "config" / "red.json"):
+        if viejo.exists():
+            anterior.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(viejo), str(anterior / viejo.name))
+    for nombre, datos in contenido.items():
+        destino = base / nombre
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_bytes(datos)
+    (base / f"LEEME-{nodo}.txt").write_text(leeme, encoding="utf-8")
+    print(f"Paquete de «{nodo}» ({PAPEL_DE[nodo]}) instalado: {len(contenido) - 2} llaves, génesis y red.")
+    if anterior.exists():
+        print(f"Lo que había antes se guardó en {anterior.name}/")
+    windows = sys.platform.startswith("win")
+    print("\nAhora, en dos ventanas:")
+    print(f"  {'scripts' + chr(92) + 'arrancar_nodo.bat' if windows else 'sh scripts/arrancar_nodo.sh'} {nodo}")
+    print(f"  {'scripts' + chr(92) + 'arrancar_panel.bat' if windows else 'sh scripts/arrancar_panel.sh'} {nodo}")
+    puerto = cargar_red(base)[nodo][1]
+    print(f"Tablero: http://127.0.0.1:{puerto + 2000}   Explorador: http://127.0.0.1:{puerto + 1000}")
+    if windows:
+        print("Sólo la primera vez, en PowerShell como administrador (viene en el LEEME):")
+        print(f'  netsh advfirewall firewall add rule name="Agua blockchain" dir=in action=allow '
+              f"protocol=TCP localport={puerto}")
+
+
+def cmd_ips(a):
+    """Reescribe config/red.json. Los tres ejecutan la misma línea."""
+    red = _leer_ips(a.ips, pedir_las_que_falten=False)
+    guardar_json(Path(a.dir) / "config" / "red.json", _red_a_json(red))
+    print("Red actualizada:")
+    for nombre in LLAVES_DE:
+        print(f"  {nombre:<8} {red[nombre][0]}:{red[nombre][1]}")
+    print("Reinicia el nodo y el panel para que tomen las IP nuevas.")
 
 
 def cmd_nodo(a):
@@ -299,6 +486,24 @@ def main(argumentos=None):
     s.add_argument("--bits", type=int, help="si se omite se calibra con esta computadora")
     s.add_argument("--segundos", type=float, default=4)
     s.set_defaults(funcion=cmd_preparar_demo)
+
+    s = sub.add_parser("preparar-red", parents=[comun],
+                       help="red de 3 computadoras: llaves, génesis y un paquete por persona")
+    s.add_argument("ips", nargs="*", help="joseph=IP vazquez=IP pinto=IP (si faltan, las pregunta)")
+    s.add_argument("--bits", type=int, default=22,
+                   help="dificultad del PoW (22 va bien con laptops; más alto = bloques más lentos)")
+    s.add_argument("--real", action="store_true",
+                   help="red de entrega: SIN el botón de reiniciar cadena")
+    s.add_argument("--salida", help="carpeta donde dejar los paquetes (por omisión, paquetes/)")
+    s.set_defaults(funcion=cmd_preparar_red)
+
+    s = sub.add_parser("instalar-paquete", parents=[comun], help="instalar el paquete recibido")
+    s.add_argument("archivo")
+    s.set_defaults(funcion=cmd_instalar_paquete)
+
+    s = sub.add_parser("ips", parents=[comun], help="cambiar las IP de la red")
+    s.add_argument("ips", nargs="+", help="joseph=IP vazquez=IP pinto=IP")
+    s.set_defaults(funcion=cmd_ips)
 
     s = sub.add_parser("nodo", parents=[comun], help="arrancar un nodo")
     s.add_argument("--nombre", required=True)
