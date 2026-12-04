@@ -166,6 +166,13 @@ class Red:
     def detener(self):
         self.detenido = True
         self.despertar.set()
+        # En Linux, cerrar un socket que otro hilo tiene en accept() no lo
+        # despierta ni libera el puerto; shutdown sí. En macOS y Windows
+        # shutdown puede fallar sobre un socket que escucha: basta el close.
+        try:
+            self.servidor.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):
+            pass
         try:
             self.servidor.close()
         except (OSError, AttributeError):

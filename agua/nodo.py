@@ -49,6 +49,7 @@ class Nodo:
         self.vistas = collections.OrderedDict()   # ids ya procesados
         self.minar_auto = True
         self.minar_una_vez = False
+        self.ultimo_aviso_reescritura = 0.0
         self.detenido = False
         self.hay_trabajo = threading.Event()
         self.sk_vigilante = None
@@ -340,6 +341,8 @@ class Nodo:
                 self.avisar(f"[BIFURCACIÓN] bloque {bloque['idx']} de "
                             f"{nombre_de(self.contexto, bloque['minero'])} guardado en una "
                             "rama alterna (no supera el trabajo de la cadena principal)")
+            elif resultado == "reescritura":
+                self._avisar_reescritura(bloque)
             else:
                 self._nueva_punta(bloque, punta_vieja)
         # La red se usa fuera del candado del nodo.
@@ -348,6 +351,23 @@ class Nodo:
         elif resultado == "punta" and anunciar:
             self.red.difundir(self._anuncio("inv"), excepto=origen)
         return resultado
+
+    def _avisar_reescritura(self, bloque):
+        """Llegó una rama que obligaría a deshacer historia firme: se ignora y se avisa.
+
+        Una rama así trae muchos bloques; el aviso sale a lo más cada 30 s.
+        """
+        if time.time() - self.ultimo_aviso_reescritura < 30:
+            return
+        self.ultimo_aviso_reescritura = time.time()
+        detalle = self.cadena.reescritura
+        self.avisar(f"[REESCRITURA RECHAZADA] {nombre_de(self.contexto, bloque['minero'])} "
+                    f"propone una rama con más trabajo que obligaría a deshacer "
+                    f"{detalle['bloques']} bloque(s) desde el #{detalle['desde']}, aceptados "
+                    f"hace más de {detalle['edad'] // 60} min. Esa historia ya es firme: se "
+                    "conserva la cadena actual.")
+        self.avisar("    Si ESTE nodo es el que estuvo aislado mucho tiempo, ciérralo, borra "
+                    f"su carpeta de datos ({self.ruta_cadena.parent}) y arráncalo de nuevo.")
 
     def _nueva_punta(self, bloque, punta_vieja):
         """La cadena principal cambió: actualiza la espera y guarda en disco."""

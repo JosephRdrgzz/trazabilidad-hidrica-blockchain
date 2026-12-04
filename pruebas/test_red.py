@@ -103,6 +103,20 @@ class PruebasAvisosDeRed(unittest.TestCase):
         time.sleep(8)                      # más reintentos: no repite el aviso
         self.assertEqual(sum("sin conexión con" in l for l in bitacora), 2)
 
+    def test_b5_al_detener_un_nodo_su_puerto_queda_libre(self):
+        # En Linux, cerrar el socket que escucha no bastaba: el hilo en
+        # accept() lo mantenía vivo y volver a arrancar daba «Address in use».
+        ctx, ll = crear_mundo(10)
+        carpeta = Path(tempfile.mkdtemp(prefix="agua-pruebas-"))
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        red = {nombre: ("127.0.0.1", puerto) for nombre, puerto in zip(NODOS, puertos_libres(3))}
+        for _ in range(3):
+            nodo = Nodo(carpeta, "pinto", ll["nodo-pinto"], ctx, red, avisar=lambda _: None,
+                        escuchar_en="127.0.0.1")
+            nodo.iniciar()                 # la segunda y la tercera vez, en el mismo puerto
+            time.sleep(0.3)
+            nodo.detener()
+
     def test_motivos_de_conexion(self):
         from agua.red import motivo_de_conexion
         import socket
